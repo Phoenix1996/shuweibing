@@ -29,7 +29,7 @@ Result change(const std::function<bool(DWORD)>& selected,bool toggleMute,int lev
         for(auto& session:sessions){if(!selected(session.pid))continue;HRESULT hr=toggleMute?session.volume->SetMute(!allMuted,nullptr):session.volume->SetMasterVolume(level/100.0f,nullptr);if(SUCCEEDED(hr))result.changed++;else result.error=hr;}
     });
 }
-Result inspect(DWORD pid){return visit([&](DWORD current){return current==pid;},[](std::vector<Session>&,Result&){});}
+Result inspect(DWORD pid){return visit([&](DWORD current){return current==pid;},[](std::vector<Session>& sessions,Result& result){bool first=true;for(auto& session:sessions){float value=0;HRESULT hr=session.volume->GetMasterVolume(&value);if(FAILED(hr)){result.error=hr;result.level=-1;return;}int level=(int)(value*100+0.5f);if(first){result.level=level;first=false;}else if(result.level!=level)result.level=-2;}});}
 void selfTest(const std::function<void(bool,const char*)>& check){
     struct Apartment {HRESULT hr=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);~Apartment(){if(SUCCEEDED(hr))CoUninitialize();}} apartment;
     Ptr<IMMDeviceEnumerator> enumerator;Ptr<IMMDevice> device;Ptr<IAudioClient> client;
@@ -44,6 +44,7 @@ void selfTest(const std::function<void(bool,const char*)>& check){
     auto first=change(own,true);volume->GetMute(&muted);check(first.changed>0&&muted,"native per-process audio mute changes only the owned session");
     auto second=change(own,true);volume->GetMute(&muted);check(second.changed>0&&!muted,"second mute press restores sound for the selected session");
     auto adjusted=change(own,false,35);float level=0;volume->GetMasterVolume(&level);check(adjusted.changed>0&&level>0.349f&&level<0.351f,"native per-process audio volume applies the selected percentage");
+    check(inspect(GetCurrentProcessId()).level==35,"table volume inspection reads the actual independent session percentage");
     volume->SetMute(previousMute,nullptr);volume->SetMasterVolume(previousLevel,nullptr);
 }
 }
