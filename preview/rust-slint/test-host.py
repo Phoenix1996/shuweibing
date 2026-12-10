@@ -1,0 +1,112 @@
+"""Exercise the live host protocol using only a named synthetic client."""
+
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+
+def encode(value):
+    data = value.encode("utf-16le")
+    return "".join(f"{int.from_bytes(data[i:i + 2], 'little'):04x}" for i in range(0, len(data), 2))
+
+
+def decode(value):
+    return b"".join(int(value[i:i + 4], 16).to_bytes(2, "little")
+                    for i in range(0, len(value), 4)).decode("utf-16le")
+
+
+def run(host, probe, scratch):
+    with tempfile.TemporaryDirectory(dir=scratch) as folder:
+        folder = Path(folder)
+        image = folder / "swb-slint-fixture-01.exe"
+        shutil.copyfile(probe, image)
+        # Match the same DPI compatibility mode used by normal one-click launch.
+        environment = {key: value for key, value in os.environ.items() if key.lower() != "__compat_layer"}
+        environment["__COMPAT_LAYER"] = "HIGHDPIAWARE"
+        fixture = subprocess.Popen([str(image), "--startup-fixture", str(folder / "window.txt")], env=environment)
+        backend = subprocess.Popen(
+            [str(host), "--slint-host", "--slint-test-dir", str(folder)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="ascii",
+        )
+        messages = queue.Queue()
+
+        def read_messages():
+            for line in backend.stdout:
+                messages.put(line.rstrip("\r\n").split("\t"))
+            messages.put(None)
+
+        threading.Thread(target=read_messages, daemon=True).start()
+
+        def send(*fields):
+            backend.stdin.write("\t".join(fields) + "\n")
+            backend.stdin.flush()
+
+        def expect(predicate, label):
+            deadline = time.monotonic() + 5
+            observed = []
+            while time.monotonic() < deadline:
+                try:
+                    msg = messages.get(timeout=max(0.01, deadline - time.monotonic()))
+                except queue.Empty:
+                    break
+                if msg is None:
+                    raise RuntimeError("Host exited while waiting for " + label)
+                if predicate(msg):
+                    return msg
+                if msg[0] == "STATUS":
+                    observed.append(decode(msg[1]))
+                if msg[0] == "ROW":
+                    observed.append((decode(msg[3]), decode(msg[4]), msg[6]))
+            raise RuntimeError(f"Timed out waiting for {label}: {observed!a}")
+
+        try:
+            config = expect(lambda m: m[0] == "SETTINGS", "settings")
+            time.sleep(1)  # Let the test fixture finish its scheduled initial resize.
+            send("refresh")
+            row = expect(lambda m: m[0] == "ROW", "synthetic client")
+            key = row[1]
+            assert "多开测试窗口" in decode(row[2])
+            send("select", key, "0")
+            send("refresh")
+            expect(lambda m: m[0] == "ROW" and m[1] == key and m[6] == "0", "selection")
+            send("select", key, "1")
+            fields = config[1:8]
+            fields[3], fields[4] = encode("960"), encode("540")
+            send("settings", *fields, "1", "0")
+            send("resize")
+            expect(lambda m: m[0] == "ROW" and m[1] == key and decode(m[4]) == "960 × 540", "real window resize")
+            send("volume", key + "-stale", "35")
+            expect(lambda m: m[0] == "STATUS" and "身份已改变" in decode(m[1]), "stale identity rejection")
+            send("volume", key, "101")
+            expect(lambda m: m[0] == "STATUS" and "0–100" in decode(m[1]), "volume bounds")
+            send("hide")
+            expect(lambda m: m[0] == "ROW" and m[1] == key and decode(m[3]) == "已隐藏", "hide")
+            send("show")
+            expect(lambda m: m[0] == "ROW" and m[1] == key and decode(m[3]) == "显示中", "restore")
+            backend.stdin.close()
+            assert backend.wait(timeout=5) == 0
+            assert fixture.poll() is None
+            print("PASS settings, selection, real resize, stale identity, bounds, hide, restore and graceful shutdown")
+        finally:
+            if not backend.stdin.closed:
+                backend.stdin.close()
+            try:
+                backend.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                backend.kill()  # Test process only.
+                backend.wait()
+            if fixture.poll() is None:
+                fixture.terminate()  # The explicitly spawned synthetic fixture only.
+                fixture.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    if os.name != "nt":
+        raise SystemExit("Windows only")
+    run(*(Path(arg).resolve() for arg in sys.argv[1:]))

@@ -2,7 +2,7 @@
 
 # 鼠卫兵 · ShuWeiBing
 
-Windows 原生阴阳师窗口管家，0.3.6 预览版。C++17 + Win32 + 系统 Common Controls；无浏览器壳、后台服务和额外运行时安装。
+Windows 原生阴阳师窗口管家，0.3.7 预览版。C++17 + Win32 + 系统 Common Controls；无浏览器壳、后台服务和额外运行时安装。
 
 **作者：Phoenix Feng** · [MIT 许可证](LICENSE)
 
@@ -107,7 +107,7 @@ Windows 原生阴阳师窗口管家，0.3.6 预览版。C++17 + Win32 + 系统 C
 
 ## 开发
 
-源文件：`src/main.cpp`，资源：`src/resources.rc`，AI 生成及编辑的图标：`assets/mouse-guardian.png`。
+源文件：`src/main.cpp`，资源：`src/resources.rc`，程序图标：`assets/mouse-guardian.png`。
 
 使用 Zig 0.15.2 的 C++ 编译器构建：
 
@@ -116,7 +116,7 @@ Windows 原生阴阳师窗口管家，0.3.6 预览版。C++17 + Win32 + 系统 C
 ./src/build.ps1 -Zig './.build/toolchain/zig-x86_64-windows-0.15.2/zig.exe'
 ```
 
-构建生成 `dist/0.3.6/鼠卫兵.exe`。配置恢复、布局边界、比例联动、面板布局和自身测试窗口的 Win32 操作可用内置测试验证。完整验证脚本同时编译专用测试程序，验证 DPI 行为及独立进程的重复启动：
+构建生成 `dist/0.3.7/鼠卫兵.exe`。配置恢复、布局边界、比例联动、面板布局和自身测试窗口的 Win32 操作可用内置测试验证。完整验证脚本同时编译专用测试程序，验证 DPI 行为及独立进程的重复启动：
 
 ```powershell
 ./src/test.ps1 -Zig './.build/toolchain/zig-x86_64-windows-0.15.2/zig.exe'
@@ -143,7 +143,7 @@ Windows 原生阴阳师窗口管家，0.3.6 预览版。C++17 + Win32 + 系统 C
 
 [GitHub Actions](.github/workflows/release.yml) 在 `main` 提交、Pull Request 和手动运行时构建、测试并保存打包产物。推送与 `VERSION` 一致的 `v<版本>` 标签时，验证通过后创建草稿、上传独立 EXE、ZIP、`SHA256SUMS.txt`，再正式发布为最新 Release，在仓库右侧显示入口。发布任务使用 GitHub 提供的仓库令牌，无需配置个人访问令牌。
 
-发布时同步修改 `VERSION`、资源版本和界面版本，提交并等待构建通过，再推送标签，例如 `git tag v0.3.6`、`git push origin v0.3.6`。已发布的 Release 不会被覆盖，未完成草稿可重试；发布说明只列出本版更新。0.x 为持续改进阶段。每个包保留 **Phoenix Feng** 署名。
+发布时同步修改 `VERSION`、资源版本和界面版本，提交并等待构建通过，再推送标签，例如 `git tag v0.3.7`、`git push origin v0.3.7`。已发布的 Release 不会被覆盖，未完成草稿可重试；发布说明只列出本版更新。0.x 为持续改进阶段。每个包保留 **Phoenix Feng** 署名。
 
 下载后可用 `Get-FileHash 'ShuWeiBing.exe' -Algorithm SHA256` 与 Release 的校验文件对照，ZIP 也有对应校验和。校验和用于检查下载内容是否一致，不能代替发布者身份验证。
 
