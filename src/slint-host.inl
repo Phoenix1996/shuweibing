@@ -65,6 +65,12 @@ static HWND slintFrontendWindow(){
     CloseHandle(process);
     return matches?window:nullptr;
 }
+static HWND dialogOwner(){
+    if(slintHost){
+        if(HWND panel=slintFrontendWindow())return panel;
+    }
+    return mainWindow;
+}
 static bool slintLaunchPanel(){
     auto frontend=slintFrontendPath();
     if(frontend.empty())return false;
@@ -86,7 +92,7 @@ static bool slintLaunchPanel(){
     HANDLE inherited[]={panelInput,panelOutput};
     startup.StartupInfo.cb=sizeof(startup);startup.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
     startup.StartupInfo.hStdInput=panelInput;startup.StartupInfo.hStdOutput=panelOutput;startup.StartupInfo.hStdError=panelOutput;
-    S command=L"\""+frontend+L"\" --slint-panel"+(detailsOpen?L" --expanded":L"");
+    S command=L"\""+frontend+L"\" --slint-panel --host-pid "+std::to_wstring(GetCurrentProcessId())+(detailsOpen?L" --expanded":L"");
     PROCESS_INFORMATION child{};
     bool started=UpdateProcThreadAttribute(startup.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,inherited,sizeof(inherited),nullptr,nullptr)
         &&CreateProcessW(frontend.c_str(),command.data(),nullptr,nullptr,TRUE,EXTENDED_STARTUPINFO_PRESENT,nullptr,nullptr,&startup.StartupInfo,&child);
@@ -166,6 +172,10 @@ static void slintRows(){
     }
     slintWrite("END");
 }
+static void slintReportPath(const S& path){
+    LaunchSpec plan;S error;
+    slintWrite("PATH\t"+slintEncode(path)+(resolveLaunch(path,L"",plan,error)?"\t1":"\t0"));
+}
 static void slintSettings(){
     std::string line="SETTINGS";
     for(int id:{Path,Count,Delay,Width,Height,Opacity,Filter})line+="\t"+slintEncode(value(id));
@@ -174,6 +184,7 @@ static void slintSettings(){
     line+="\t"+std::to_string((int)SendMessageW(controls[Screen],CB_GETCURSEL,0,0));
     for(auto& monitor:monitors)line+="\t"+slintEncode(monitor.name);
     slintWrite(line);
+    slintReportPath(value(Path));
 }
 static void slintAdmin(){
     if(elevated){status(L"当前已以系统管理员身份运行。");return;}
@@ -185,7 +196,7 @@ static void slintAdmin(){
     auto directory=folderOf(frontend);
     auto arguments=L"--wait-host "+std::to_wstring(GetCurrentProcessId());
     SHELLEXECUTEINFOW request{sizeof(request)};
-    request.hwnd=mainWindow;request.lpVerb=L"runas";request.lpFile=frontend.c_str();
+    request.hwnd=dialogOwner();request.lpVerb=L"runas";request.lpFile=frontend.c_str();
     request.lpParameters=arguments.c_str();request.lpDirectory=directory.c_str();request.nShow=SW_SHOWNORMAL;
     if(!ShellExecuteExW(&request)){
         auto error=GetLastError();
@@ -208,9 +219,31 @@ static void slintCommand(){
     if(action=="ready"&&slintManager){
         slintReady=true;
         if(slintParked){slintWrite("PARK");return;}
-        slintSettings();refresh();slintEvent("STATUS",text(statusWindow));return;
+        slintSettings();refresh();slintEvent("STATUS",text(statusWindow));showPendingDialogs();return;
     }
     if(action=="exit"&&slintManager){PostMessageW(mainWindow,WM_CLOSE,0,0);return;}
+    if(action=="path-check"&&parts.size()==2){
+        S path;if(slintDecode(parts[1],path))slintReportPath(path);return;
+    }
+    if(action=="about"){
+        HWND owner=dialogOwner();
+        S title=L"鼠卫兵 "+updates::currentVersion()+L" · Rust / Slint 试用版";
+        TASKDIALOG_BUTTON buttons[]={{100,L"打开使用说明"},{101,L"项目主页"}};
+        TASKDIALOGCONFIG dialog{sizeof(dialog)};
+        dialog.hwndParent=owner;
+        dialog.dwFlags=TDF_ALLOW_DIALOG_CANCELLATION|TDF_POSITION_RELATIVE_TO_WINDOW;
+        dialog.pszWindowTitle=L"关于鼠卫兵";
+        dialog.pszMainInstruction=title.c_str();
+        dialog.pszContent=L"作者：Phoenix Feng\n阴阳师窗口管家\n界面使用 Slint，窗口管理由 Win32 核心负责。";
+        dialog.dwCommonButtons=TDCBF_CLOSE_BUTTON;
+        dialog.cButtons=ARRAYSIZE(buttons);dialog.pButtons=buttons;
+        int choice=0;
+        if(SUCCEEDED(TaskDialogIndirect(&dialog,&choice,nullptr,nullptr))){
+            if(choice==100)help::open(owner,instance);
+            if(choice==101)ShellExecuteW(owner,L"open",L"https://github.com/Phoenix1996/shuweibing",nullptr,nullptr,SW_SHOWNORMAL);
+        }
+        return;
+    }
     if(action=="settings"&&parts.size()==10){
         S fields[7];
         for(int i=0;i<7;i++)if(!slintDecode(parts[i+1],fields[i]))return;

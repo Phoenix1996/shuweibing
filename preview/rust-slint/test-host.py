@@ -67,6 +67,12 @@ def run(host, probe, scratch):
 
         try:
             config = expect(lambda m: m[0] == "SETTINGS", "settings")
+            send("path-check", encode(str(image)))
+            expect(lambda m: m == ["PATH", encode(str(image)), "1"], "valid launch path")
+            launcher = folder / "Launch.exe"
+            shutil.copyfile(probe, launcher)
+            send("path-check", encode(str(launcher)))
+            expect(lambda m: m == ["PATH", encode(str(launcher)), "0"], "launcher missing its direct entry")
             time.sleep(1)  # Let the test fixture finish its scheduled initial resize.
             send("refresh")
             row = expect(lambda m: m[0] == "ROW", "synthetic client")
@@ -92,7 +98,7 @@ def run(host, probe, scratch):
             backend.stdin.close()
             assert backend.wait(timeout=5) == 0
             assert fixture.poll() is None
-            print("PASS settings, selection, real resize, stale identity, bounds, hide, restore and graceful shutdown")
+            print("PASS settings, launch readiness, selection, real resize, stale identity, bounds, hide, restore and graceful shutdown")
         finally:
             if not backend.stdin.closed:
                 backend.stdin.close()

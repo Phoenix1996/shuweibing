@@ -14,7 +14,9 @@ global Palette {
 
 component Glyph inherits Text {
     font-family: "Segoe Fluent Icons";
-    font-size: 15px;
+    font-size: 14px;
+    min-width: 18px;
+    min-height: 22px;
     color: Palette.accent;
     vertical-alignment: center;
     horizontal-alignment: center;
@@ -35,14 +37,16 @@ component Action inherits Rectangle {
     in property <bool> primary: false;
     in property <bool> outlined: false;
     in property <bool> destructive: false;
+    in property <bool> quiet: false;
+    property <bool> mouse-focused: false;
     callback clicked;
     height: 36px;
     min-width: 64px;
     border-radius: 8px;
     border-width: 1px;
-    border-color: focus.has-focus || outlined ? Palette.accent : primary || destructive ? transparent : Palette.border;
+    border-color: (focus.has-focus && !root.mouse-focused) || outlined ? Palette.accent : primary || destructive || quiet ? transparent : Palette.border;
     background: primary ? (touch.pressed ? #114e49 : touch.has-hover ? #207a70 : Palette.accent)
-        : touch.pressed ? #d8ede6 : touch.has-hover ? Palette.tint : destructive ? transparent : Palette.paper;
+        : touch.pressed ? #d8ede6 : touch.has-hover ? Palette.tint : destructive || quiet ? transparent : Palette.paper;
     animate background { duration: 110ms; }
     forward-focus: focus;
     accessible-role: button;
@@ -52,6 +56,7 @@ component Action inherits Rectangle {
         alignment: center;
         spacing: 7px;
         if root.icon != "" : Glyph {
+            width: 19px;
             text: root.icon;
             color: root.primary ? white : root.destructive ? Palette.danger : Palette.accent;
         }
@@ -59,19 +64,26 @@ component Action inherits Rectangle {
             text: root.label;
             font-size: 13px;
             font-weight: root.primary || root.outlined ? 600 : 400;
-            color: root.primary ? white : root.destructive ? Palette.danger : root.outlined ? Palette.accent : Palette.ink;
+            color: root.primary ? white : root.destructive ? Palette.danger : root.outlined || root.quiet ? Palette.accent : Palette.ink;
             vertical-alignment: center;
         }
     }
     touch := TouchArea {
         width: root.width;
         height: root.height;
-        clicked => { focus.focus(); root.clicked(); }
+        clicked => {
+            root.mouse-focused = true;
+            focus.focus();
+            root.clicked();
+        }
     }
     focus := FocusScope {
         // Keep keyboard focus without covering the mouse target.
         x: 0;
         width: 0;
+        focus-changed-event => {
+            if !self.has-focus { root.mouse-focused = false; }
+        }
         key-pressed(event) => {
             if event.text == Key.Return || event.text == " " { root.clicked(); return accept; }
             return reject;
@@ -97,12 +109,13 @@ component SectionTitle inherits HorizontalLayout {
 
 component Tag inherits Rectangle {
     in property <string> label;
-    private property <length> label-width: label-text.preferred-width;
-    width: label-width + 18px;
+    width: 88px;
     height: 23px;
     background: Palette.tint;
     border-radius: self.height / 2;
-    label-text := Text {
+    Text {
+        width: parent.width;
+        height: parent.height;
         text: root.label;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -137,10 +150,9 @@ export component PreviewPanel inherits Window {
     default-font-size: 14px;
     background: #f2f6f5;
     width: 640px;
-    height: root.expanded ? 780px : 590px;
+    height: root.expanded ? 718px : 528px;
     icon: @image-url("mouse-guardian-256.png");
     in-out property <bool> expanded: false;
-    in-out property <string> status-title: "鼠卫兵";
     in-out property <string> status: "正在连接窗口管理…";
     in-out property <string> game-path;
     in-out property <string> count: "2";
@@ -154,10 +166,12 @@ export component PreviewPanel inherits Window {
     in property <[string]> monitors;
     in property <[Client]> clients;
     in property <bool> administrator;
+    in-out property <bool> game-ready;
     callback command(string);
     callback expand(bool);
     callback sync-size(bool);
     callback save-on-park();
+    callback validate-game-path();
     callback select-client(string, bool);
     callback apply-volume(string, string);
     forward-focus: panel-focus;
@@ -169,30 +183,40 @@ export component PreviewPanel inherits Window {
     VerticalLayout {
         width: parent.width;
         height: parent.height;
-        padding: 16px;
-        spacing: 9px;
+        padding: 14px;
+        spacing: 8px;
         HorizontalLayout {
-            height: 55px;
+            height: 52px;
             spacing: 12px;
             Image { source: @image-url("mouse-guardian-256.png"); width: 48px; image-fit: contain; }
             VerticalLayout {
                 alignment: center;
                 spacing: 3px;
                 Text { text: "鼠卫兵"; font-size: 25px; font-weight: 700; color: Palette.ink; }
-                Text { text: "阴阳师窗口管家"; color: Palette.muted; font-size: 13px; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    FieldLabel { text: "阴阳师窗口管家"; color: Palette.muted; font-size: 13px; }
+                    Action { width: 64px; height: 23px; quiet: true; label: "关于"; clicked => { root.command("about"); } }
+                }
             }
             Rectangle { horizontal-stretch: 1; }
             VerticalLayout {
                 alignment: center;
                 HorizontalLayout {
                     spacing: 8px;
+                    Action {
+                        width: 126px;
+                        label: root.administrator ? "已是管理员" : "管理员启动";
+                        icon: "\u{ea18}";
+                        clicked => { root.command("admin"); }
+                    }
                     Action { width: 74px; label: "后台"; icon: "\u{e7f4}"; clicked => { root.command("background"); } }
                     Action { width: 74px; label: "说明"; icon: "\u{e736}"; clicked => { root.command("help"); } }
                 }
             }
         }
         Card {
-            height: 140px;
+            height: 136px;
             VerticalLayout {
                 padding: 12px;
                 padding-left: 14px;
@@ -201,11 +225,30 @@ export component PreviewPanel inherits Window {
                 HorizontalLayout {
                     SectionTitle { icon: "\u{e768}"; label: "游戏启动"; }
                     Rectangle { horizontal-stretch: 1; }
-                    FieldLabel { text: root.game-path == "" ? "请设置路径" : "游戏路径"; color: Palette.accent; font-size: 12px; }
+                    HorizontalLayout {
+                        spacing: 7px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 9px; height: 9px; border-radius: 5px;
+                                background: root.game-ready ? #26a45e : #a3afad;
+                            }
+                        }
+                        FieldLabel {
+                            text: root.game-ready ? "路径已就绪" : root.game-path == "" ? "请设置路径" : "请检查路径";
+                            color: root.game-ready ? Palette.accent : Palette.muted;
+                            font-size: 12px;
+                        }
+                    }
                 }
                 HorizontalLayout {
                     spacing: 8px;
-                    Field { text <=> root.game-path; font-family: "Microsoft YaHei UI"; horizontal-stretch: 1; }
+                    Field {
+                        text <=> root.game-path;
+                        font-family: "Microsoft YaHei UI";
+                        horizontal-stretch: 1;
+                        edited => { root.game-ready = false; root.validate-game-path(); }
+                    }
                     Action { width: 80px; label: "查找"; icon: "\u{e721}"; clicked => { root.command("find"); } }
                     Action { width: 72px; label: "选择"; clicked => { root.command("browse"); } }
                 }
@@ -230,8 +273,12 @@ export component PreviewPanel inherits Window {
                 padding-right: 14px;
                 spacing: 6px;
                 HorizontalLayout {
+                    height: 36px;
                     spacing: 10px;
-                    SectionTitle { icon: "\u{e737}"; label: "窗口管理"; }
+                    VerticalLayout {
+                        alignment: center;
+                        SectionTitle { icon: "\u{e737}"; label: "窗口管理"; }
+                    }
                     VerticalLayout { alignment: center; Tag { label: root.clients.length + " 个客户端"; } }
                     Rectangle { horizontal-stretch: 1; }
                     Action { width: 72px; label: "刷新"; icon: "\u{e72c}"; clicked => { root.command("refresh"); } }
@@ -255,7 +302,7 @@ export component PreviewPanel inherits Window {
                 HorizontalLayout {
                     spacing: 8px;
                     FieldLabel { text: "不透明度"; width: 64px; }
-                    Field { width: 56px; text <=> root.opacity-percent; input-type: number; }
+                    Field { width: 80px; text <=> root.opacity-percent; input-type: number; }
                     FieldLabel { text: "%"; color: Palette.muted; }
                     Action { width: 65px; label: "应用"; clicked => { root.command("opacity"); } }
                     Rectangle { horizontal-stretch: 1; }
@@ -315,17 +362,8 @@ export component PreviewPanel inherits Window {
             }
         }
         Rectangle { vertical-stretch: 1; }
-        HorizontalLayout {
-            height: 34px;
-            padding-left: 12px;
-            padding-right: 12px;
-            spacing: 8px;
-            Glyph { width: 18px; text: "\u{ea18}"; }
-            FieldLabel { text: root.administrator ? "管理员权限" : "普通权限"; horizontal-stretch: 1; }
-            Action { width: 128px; label: "管理员启动"; clicked => { root.command("admin"); } }
-        }
         Rectangle {
-            height: 53px;
+            height: 42px;
             border-radius: 8px;
             background: Palette.tint;
             HorizontalLayout {
@@ -333,11 +371,11 @@ export component PreviewPanel inherits Window {
                 padding-right: 12px;
                 spacing: 10px;
                 Glyph { width: 18px; text: "\u{e946}"; }
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 2px;
-                    FieldLabel { text: root.status-title; font-size: 13px; font-weight: 600; color: Palette.accent; }
-                    FieldLabel { text: root.status; font-family: "Microsoft YaHei UI"; font-size: 12px; color: Palette.ink; wrap: word-wrap; overflow: elide; }
+                FieldLabel { text: root.status; font-family: "Microsoft YaHei UI"; font-size: 12px; color: Palette.ink; horizontal-stretch: 1; wrap: word-wrap; overflow: elide; }
+                HorizontalLayout {
+                    spacing: 4px;
+                    Glyph { width: 18px; text: "\u{ea18}"; color: Palette.muted; }
+                    FieldLabel { text: root.administrator ? "管理员权限" : "普通权限"; font-size: 12px; color: Palette.muted; }
                 }
             }
         }

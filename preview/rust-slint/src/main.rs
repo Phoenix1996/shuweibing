@@ -13,6 +13,11 @@ use slint::{CloseRequestResponse, ModelRc, SharedString, VecModel, Weak};
 
 slint::include_modules!();
 
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn AllowSetForegroundWindow(process_id: u32) -> i32;
+}
+
 fn encode(value: &str) -> String {
     let mut output = String::new();
     for code in value.encode_utf16() {
@@ -86,6 +91,7 @@ fn read_host(output: impl std::io::Read, window: Weak<PreviewPanel>) {
                 let admin = *admin == "1";
                 let monitor = monitor.parse().unwrap_or(0);
                 let _ = window.upgrade_in_event_loop(move |panel| {
+                    panel.set_game_ready(false);
                     panel.set_game_path(values[0].clone());
                     panel.set_count(values[1].clone());
                     panel.set_delay(values[2].clone());
@@ -99,10 +105,18 @@ fn read_host(output: impl std::io::Read, window: Weak<PreviewPanel>) {
                     panel.set_monitor_index(monitor);
                 });
             }
+            ["PATH", checked_path, ready] => {
+                let Some(checked_path) = decode(checked_path) else { continue };
+                let ready = *ready == "1";
+                let _ = window.upgrade_in_event_loop(move |panel| {
+                    if panel.get_game_path() == checked_path {
+                        panel.set_game_ready(ready);
+                    }
+                });
+            }
             ["STATUS", message] => {
                 if let Some(message) = decode(message) {
                     let _ = window.upgrade_in_event_loop(move |panel| {
-                        panel.set_status_title("操作状态".into());
                         panel.set_status(message);
                     });
                 }
@@ -153,6 +167,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let expanded = args.iter().any(|arg| arg == "--expanded");
     let is_panel = args.iter().any(|arg| arg == "--slint-panel");
+    let host_pid = args.windows(2)
+        .find(|args| args[0] == "--host-pid")
+        .and_then(|args| args[1].parse::<u32>().ok())
+        .filter(|&pid| pid != 0);
     let wait_host = args.windows(2)
         .find(|args| args[0] == "--wait-host")
         .and_then(|args| args[1].parse().ok());
@@ -171,8 +189,25 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let window = panel.as_weak();
     let pipe = input.clone();
+    let validation = slint::Timer::default();
+    panel.on_validate_game_path(move || {
+        let window = window.clone();
+        let pipe = pipe.clone();
+        validation.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(240), move || {
+            if let Some(panel) = window.upgrade() {
+                send(&pipe, &format!("path-check\t{}", encode(&panel.get_game_path())));
+            }
+        });
+    });
+    let window = panel.as_weak();
+    let pipe = input.clone();
     panel.on_command(move |command| {
         if let Some(panel) = window.upgrade() {
+            if let Some(pid) = host_pid.filter(|_| matches!(command.as_str(),
+                "admin" | "about" | "help" | "browse" | "scan" | "launch" | "close")) {
+                // The visible panel received the click. Its core owns the native dialogs.
+                unsafe { AllowSetForegroundWindow(pid) };
+            }
             send_settings(&panel, &pipe);
             if !send(&pipe, &command) {
                 panel.set_status("窗口管理核心没有连接。".into());

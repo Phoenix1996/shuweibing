@@ -142,7 +142,11 @@ inline LRESULT CALLBACK proc(HWND w,UINT message,WPARAM wp,LPARAM lp){
     return DefWindowProcW(w,message,wp,lp);
 }
 inline void open(HWND owner,HINSTANCE instance){
-    if(window){SetForegroundWindow(window);SetFocus(GetDlgItem(window,101));return;}
+    if(window&&GetWindow(window,GW_OWNER)!=owner)DestroyWindow(window);
+    if(window){
+        SetWindowPos(window,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW);
+        SetForegroundWindow(window);SetFocus(GetDlgItem(window,101));return;
+    }
     WNDCLASSW cls{};cls.hInstance=instance;cls.lpfnWndProc=proc;cls.lpszClassName=L"SWB.Help";
     cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(101));
     RegisterClassW(&cls);
@@ -158,6 +162,9 @@ inline void open(HWND owner,HINSTANCE instance){
         centered(parent.left,parent.right,width,monitor.rcWork.left,monitor.rcWork.right),
         centered(parent.top,parent.bottom,height,monitor.rcWork.top,monitor.rcWork.bottom),
         width,height,owner,nullptr,instance,nullptr);
-    if(window){ShowWindow(window,SW_SHOW);SetFocus(GetDlgItem(window,101));}
+    if(window){
+        SetWindowPos(window,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW);
+        SetForegroundWindow(window);SetFocus(GetDlgItem(window,101));
+    }
 }
 }
