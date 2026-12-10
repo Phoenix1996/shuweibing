@@ -828,8 +828,10 @@ static void fonts(){
     sectionFont=CreateFontW(-px(15),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei UI");
     for(auto& [id,w]:controls)SendMessageW(w,WM_SETFONT,(WPARAM)(id==Header?titleFont:id==LLaunch||id==LWindows?sectionFont:bodyFont),TRUE);if(statusWindow)SendMessageW(statusWindow,WM_SETFONT,(WPARAM)bodyFont,TRUE);
 }
+static bool compactDetailsFooter(int height){return detailsOpen&&height<px(744);}
 static void layout(){
     RECT r;GetClientRect(mainWindow,&r);int W=MulDiv(r.right,96,dpi),H=MulDiv(r.bottom,96,dpi);int space=W-48;
+    bool compactFooter=compactDetailsFooter(r.bottom);
     auto place=[&](int id,int x,int y,int w,int h){MoveWindow(controls[id],px(x),px(y),px(w),px(h),TRUE);};
     auto field=[&](int id,int x,int y,int w){place(id,x+6,y+5,w-12,20);};
     place(Icon,22,10,48,48);place(Header,81,8,170,30);place(Subtitle,82,40,170,20);place(About,256,40,76,22);place(Background,W-180,20,72,32);place(Help,W-100,20,76,32);
@@ -846,9 +848,12 @@ static void layout(){
     for(int id:{LFilter,Filter,Pick,SelectAll,SelectNone,List,LBoss,BossEnabled,BossKey,BossSave,BossDisable})ShowWindow(controls[id],detailsOpen?SW_SHOW:SW_HIDE);
     if(detailsOpen){
         place(LFilter,28,465,40,20);field(Filter,76,460,W-414);place(Pick,W-326,460,140,30);place(SelectAll,W-178,460,68,30);place(SelectNone,W-102,460,74,30);
-        place(LBoss,28,505,56,20);place(BossEnabled,88,500,64,30);place(BossKey,160,500,W-384,30);place(BossSave,W-212,498,108,34);place(BossDisable,W-92,498,64,34);place(List,24,540,space,std::max(44,H-660));
+        place(LBoss,28,505,56,20);place(BossEnabled,88,500,64,30);place(BossKey,160,500,W-384,30);place(BossSave,W-212,498,108,34);place(BossDisable,W-92,498,64,34);
+        place(List,24,536,space,std::max(0,H-536-(compactFooter?76:120)));
     }
-    place(Hint,52,H-92,W-230,20);place(Admin,W-170,H-98,146,30);MoveWindow(statusWindow,px(52),r.bottom-px(49),r.right-px(76),px(38),TRUE);
+    place(Hint,52,H-(compactFooter?58:92),W-230,20);
+    place(Admin,W-170,H-(compactFooter?46:98),146,30);
+    MoveWindow(statusWindow,px(52),r.bottom-px(compactFooter?31:49),r.right-px(compactFooter?230:76),px(compactFooter?28:38),TRUE);
     // Native combo boxes choose their own closed height. Align labels using
     // the actual control bounds rather than the requested dropdown height.
     for(auto pair:{std::pair<int,int>{LPath,Path},{LCount,Count},{LDelay,Delay},{LFilter,Filter},{LWidth,Width},{LHeight,Height},{LScreen,Screen},{LOpacity,Opacity},{LBoss,BossEnabled}}){RECT label{},field{};if(!GetWindowRect(controls[pair.first],&label)||!GetWindowRect(controls[pair.second],&field)||field.bottom<=field.top)continue;MapWindowPoints(nullptr,mainWindow,(POINT*)&label,2);MapWindowPoints(nullptr,mainWindow,(POINT*)&field,2);MoveWindow(controls[pair.first],label.left,field.top+(field.bottom-field.top-(label.bottom-label.top))/2,label.right-label.left,label.bottom-label.top,TRUE);}
@@ -929,7 +934,8 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
             ui::rounded(dc,{px(12),px(top),r.right-px(12),bottom},ui::Paper,ui::Line,px(8));
         };
         card(76,px(208));card(220,px(396));card(404,px(448));
-        if(detailsOpen)card(456,r.bottom-px(112));
+        bool compactFooter=compactDetailsFooter(r.bottom);
+        if(detailsOpen)card(456,r.bottom-px(compactFooter?68:112));
         auto frame=[&](int id){
             RECT box{};GetWindowRect(controls[id],&box);MapWindowPoints(nullptr,w,(POINT*)&box,2);
             InflateRect(&box,px(6),px(5));
@@ -944,10 +950,11 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         ui::symbol(dc,{px(28),px(232),px(46),px(250)},ui::Window,ui::Accent);
         RECT divider{px(28),px(260),r.right-px(28),px(260)+1};
         SetDCBrushColor(dc,ui::Line);FillRect(dc,&divider,(HBRUSH)GetStockObject(DC_BRUSH));
-        ui::symbol(dc,{px(24),r.bottom-px(94),px(43),r.bottom-px(75)},ui::Shield,ui::Accent);
         RECT strip{0,r.bottom-px(62),r.right,r.bottom};
         SetDCBrushColor(dc,ui::Tint);FillRect(dc,&strip,(HBRUSH)GetStockObject(DC_BRUSH));
-        ui::symbol(dc,{px(24),r.bottom-px(49),px(43),r.bottom-px(30)},ui::Info,ui::Accent);
+        int shieldTop=r.bottom-px(compactFooter?59:94),infoTop=r.bottom-px(compactFooter?31:49);
+        ui::symbol(dc,{px(24),shieldTop,px(43),shieldTop+px(19)},ui::Shield,ui::Accent);
+        ui::symbol(dc,{px(24),infoTop,px(43),infoTop+px(19)},ui::Info,ui::Accent);
         EndPaint(w,&paint);return 0;
     }
     case WM_DRAWITEM:drawButton((DRAWITEMSTRUCT*)lp);return TRUE;
@@ -1171,8 +1178,26 @@ static bool selfTest(const S& dir,bool ciMode=false){
     RECT allRect{},noneRect{},refreshRect{};GetWindowRect(controls[SelectAll],&allRect);GetWindowRect(controls[SelectNone],&noneRect);GetWindowRect(controls[Refresh],&refreshRect);MapWindowPoints(nullptr,panel,(POINT*)&allRect,2);MapWindowPoints(nullptr,panel,(POINT*)&noneRect,2);MapWindowPoints(nullptr,panel,(POINT*)&refreshRect,2);
     check(allRect.top==noneRect.top&&allRect.top<refreshRect.top+px(300)&&abs(allRect.right+px(8)-noneRect.left)<=1,"select controls sit together above the expanded window list");
     for(int i=0;i<2;i++){LVITEMW item{};item.mask=LVIF_TEXT;item.iItem=i;item.pszText=(LPWSTR)L"完整窗口列表测试";ListView_InsertItem(listWindow,&item);}
-    RECT table{},second{};GetClientRect(listWindow,&table);ListView_GetItemRect(listWindow,1,&second,LVIR_BOUNDS);int columns=0;for(int i=0;i<6;i++)columns+=ListView_GetColumnWidth(listWindow,i);
-    check(second.bottom<=table.bottom&&columns<=table.right,"expanded table shows two complete rows and every column without horizontal clipping");
+    auto tableFits=[](){
+        RECT table{},second{};GetClientRect(listWindow,&table);
+        if(!ListView_GetItemRect(listWindow,1,&second,LVIR_BOUNDS))return false;
+        int columns=0;for(int i=0;i<6;i++)columns+=ListView_GetColumnWidth(listWindow,i);
+        bool fits=second.bottom<=table.bottom&&columns<=table.right;
+        if(!fits)printf("TABLE width=%ld height=%ld rows=%ld columns=%d\n",table.right,table.bottom,second.bottom,columns);
+        return fits;
+    };
+    check(tableFits(),"expanded table shows two complete rows and every column without horizontal clipping");
+    RECT smallPanel{},expandedClient{};GetWindowRect(panel,&smallPanel);GetClientRect(panel,&expandedClient);
+    int chrome=smallPanel.bottom-smallPanel.top-expandedClient.bottom;
+    auto shortPanelProc=[](HWND window,UINT message,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR)->LRESULT{
+        if(message==WM_GETMINMAXINFO){((MINMAXINFO*)lp)->ptMinTrackSize.y=0;return 0;}
+        return DefSubclassProc(window,message,wp,lp);
+    };
+    SetWindowSubclass(panel,shortPanelProc,1,0);
+    SetWindowPos(panel,nullptr,0,0,smallPanel.right-smallPanel.left,px(690)+chrome,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+    RemoveWindowSubclass(panel,shortPanelProc,1);
+    GetClientRect(panel,&expandedClient);layout();
+    check(compactDetailsFooter(expandedClient.bottom)&&tableFits(),"short expanded panel preserves two rows with a compact footer");
     int originalDpi=dpi;dpi=144;fonts();panelSize();RECT panelBounds{};GetWindowRect(panel,&panelBounds);MONITORINFO work{sizeof(work)};GetMonitorInfoW(MonitorFromWindow(panel,MONITOR_DEFAULTTONEAREST),&work);
     bool panelInside=panelBounds.top>=work.rcWork.top&&panelBounds.bottom<=work.rcWork.bottom;if(!panelInside)printf("PANEL bounds=%ld,%ld work=%ld,%ld dpi=%d\n",panelBounds.top,panelBounds.bottom,work.rcWork.top,work.rcWork.bottom,dpi);check(panelInside,"expanded panel is repositioned and kept inside work area at 150 percent scale");dpi=originalDpi;fonts();panelSize();
     detailsOpen=false;panelSize();check(!(GetWindowLongPtrW(listWindow,GWL_STYLE)&WS_VISIBLE)&&!(GetWindowLongPtrW(controls[BossKey],GWL_STYLE)&WS_VISIBLE),"window list and boss settings collapse again");
