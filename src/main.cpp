@@ -59,12 +59,13 @@ static std::map<HWND,Target> bossHidden;
 static Settings cfg;
 static S configDir, configPath;
 static bool loadingList=false, testMode=false, smokeMode=false;
-static bool slintHost=false, slintPanelVisible=true;
+static bool slintHost=false, slintManager=false, slintPanelVisible=true;
 static S slintTestDir;
 static void slintEvent(const char* kind,const S& value=L"");
 static void slintRows();
 static void slintSettings();
 static void slintShowPanel();
+static void slintHidePanel();
 static std::vector<Target> targets, manualTargets;
 static HWND rowVolumeEditor;
 static Target volumeTarget;
@@ -503,7 +504,7 @@ static void toggleBossRows(const std::vector<Target>& rows){
         bossHidden.clear();for(auto& [hwnd,t]:overlays)if(ShowWindowAsync(hwnd,SW_HIDE))bossHidden[hwnd]=t;for(auto& [hwnd,t]:batch){if(ShowWindowAsync(hwnd,SW_HIDE))bossHidden[hwnd]=t;else if(!previous.count(hwnd))hidden.erase(hwnd);}
         if(bossHidden.empty()){saveHidden();status(L"窗口隐藏失败，请检查管理员权限。");return;}
         bossActive=true;bossPanelVisible=slintHost?slintPanelVisible:IsWindowVisible(mainWindow)!=0&&!IsIconic(mainWindow);
-        if(bossPanelVisible){if(slintHost){slintPanelVisible=false;slintEvent("HIDE");}else ShowWindow(mainWindow,trayReady?SW_HIDE:SW_MINIMIZE);}
+        if(bossPanelVisible){if(slintHost)slintHidePanel();else ShowWindow(mainWindow,trayReady?SW_HIDE:SW_MINIMIZE);}
         status(L"老板键 · 已发送隐藏请求，再按恢复。");
     }
     bossBusy=true;bossTicks=0;SetTimer(mainWindow,5,150,nullptr);
@@ -823,6 +824,7 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     switch(msg){
     case SlintCommand:if(slintHost){slintCommand();return 0;}break;
     case SlintShow:if(slintHost){openPanel();return 0;}break;
+    case SlintDisconnected:if(slintManager){slintDisconnected();return 0;}break;
     case WM_CREATE:{mainWindow=w;using Dpi=UINT(WINAPI*)(HWND);auto f=(Dpi)GetProcAddress(GetModuleHandleW(L"user32.dll"),"GetDpiForWindow");if(f)dpi=(int)f(w);createUi();if(smokeMode)SetTimer(w,9,4500,nullptr);return 0;}
     case WM_SIZE:if(wp==SIZE_MINIMIZED&&trayReady){ShowWindow(w,SW_HIDE);return 0;}if(statusWindow&&wp!=SIZE_MINIMIZED){layout();InvalidateRect(w,nullptr,TRUE);}return 0;
     case WM_GETMINMAXINFO:{auto p=(MINMAXINFO*)lp;RECT r{0,0,px(640),px(detailsOpen?760:552)};using AdjustDpi=BOOL(WINAPI*)(LPRECT,DWORD,BOOL,DWORD,UINT);auto adjust=(AdjustDpi)GetProcAddress(GetModuleHandleW(L"user32.dll"),"AdjustWindowRectExForDpi");if(adjust)adjust(&r,WS_OVERLAPPEDWINDOW,FALSE,0,(UINT)dpi);else AdjustWindowRectEx(&r,WS_OVERLAPPEDWINDOW,FALSE,0);MONITORINFO mi{sizeof(mi)};if(GetMonitorInfoW(MonitorFromWindow(w,MONITOR_DEFAULTTONEAREST),&mi)){p->ptMinTrackSize.x=std::min(r.right-r.left,mi.rcWork.right-mi.rcWork.left);p->ptMinTrackSize.y=std::min(r.bottom-r.top,mi.rcWork.bottom-mi.rcWork.top);}else p->ptMinTrackSize={r.right-r.left,r.bottom-r.top};return 0;}
@@ -890,7 +892,7 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         case 10:if(slintHost)slintTrayTick();break;
         }return 0;
     case WM_CLOSE:stopArrangement();persist();restoreHidden();DestroyWindow(w);return 0;
-    case WM_DESTROY:if(slintHost)slintWrite("QUIT");delete pendingScan;pendingScan=nullptr;delete pendingUpdate;pendingUpdate=nullptr;if(bossRegistered)UnregisterHotKey(w,bossRegistration);bossRegistered=false;if(trayReady)Shell_NotifyIconW(NIM_DELETE,&tray);trayReady=false;PostQuitMessage(0);return 0;
+    case WM_DESTROY:if(slintHost)slintShutdown();delete pendingScan;pendingScan=nullptr;delete pendingUpdate;pendingUpdate=nullptr;if(bossRegistered)UnregisterHotKey(w,bossRegistration);bossRegistered=false;if(trayReady)Shell_NotifyIconW(NIM_DELETE,&tray);trayReady=false;PostQuitMessage(0);return 0;
     }return DefWindowProcW(w,msg,wp,lp);
 }
 static bool selfTest(const S& dir,bool ciMode=false){
@@ -1139,14 +1141,14 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show){
     if(argc==3&&S(argv[1])==L"--update-probe"){bool ok=updates::probe(argv[2]);LocalFree(argv);return ok?0:1;}
     if(argc==3&&S(argv[1])==L"--audio-probe"){HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);EnumWindows(enumTarget,(LPARAM)&cfg.filter);S report=L"\uFEFF鼠卫兵声音只读检查\r\n";for(auto& t:targets)if(valid(t)){auto result=audio::inspect(t.pid);report+=L"PID="+std::to_wstring(t.pid)+L" · "+t.title+L" · 独立会话="+std::to_wstring(result.matched)+L" · 共享会话="+(result.shared?L"是":L"否")+L"\r\n";}bool ok=atomicWrite(argv[2],report.data(),report.size()*2);if(SUCCEEDED(com))CoUninitialize();LocalFree(argv);return ok?0:1;}
     bool diagnostics=false,discoverReport=false,ciMode=false,skipUpdate=false;int waitParent=0;
-    for(int i=1;i<argc;i++){if(S(argv[i])==L"--self-test")testMode=true;if(S(argv[i])==L"--smoke-test")smokeMode=true;if(S(argv[i])==L"--slint-host")slintHost=true;if(S(argv[i])==L"--slint-test-dir"&&i+1<argc)slintTestDir=argv[++i];if(S(argv[i])==L"--diagnose")diagnostics=true;if(S(argv[i])==L"--discover")discoverReport=true;if(S(argv[i])==L"--wait-parent"&&i+1<argc)number(argv[++i],1,99999999,waitParent);}
+    for(int i=1;i<argc;i++){if(S(argv[i])==L"--self-test")testMode=true;if(S(argv[i])==L"--smoke-test")smokeMode=true;if(S(argv[i])==L"--slint-host")slintHost=true;if(S(argv[i])==L"--slint-manager")slintHost=slintManager=true;if(S(argv[i])==L"--expanded")detailsOpen=true;if(S(argv[i])==L"--slint-test-dir"&&i+1<argc)slintTestDir=argv[++i];if(S(argv[i])==L"--diagnose")diagnostics=true;if(S(argv[i])==L"--discover")discoverReport=true;if(S(argv[i])==L"--wait-parent"&&i+1<argc)number(argv[++i],1,99999999,waitParent);}
     if(discoverReport&&argc>2){S output=L"\uFEFF鼠卫兵自动读取客户端路径与多开入口\r\n";for(auto& path:gameCandidates()){output+=path+L"\r\n";LaunchSpec plan;S error;if(resolveLaunch(path,L"",plan,error))output+=L"  实际启动="+plan.executable+L"\r\n  工作目录="+plan.directory+L"\r\n";else output+=L"  无法追加多开="+error+L"\r\n";}bool ok=atomicWrite(argv[argc-1],output.data(),output.size()*2);LocalFree(argv);return ok?0:1;}
     if(diagnostics&&argc>2){EnumWindows(enumTarget,(LPARAM)&cfg.filter);S report=L"\uFEFF鼠卫兵窗口识别诊断\r\n筛选："+cfg.filter+L"\r\n窗口数量："+std::to_wstring(targets.size())+L"\r\n";for(auto& t:targets)report+=L"PID="+std::to_wstring(t.pid)+L" | "+t.process+L" | "+t.title+L" | 身份有效="+(valid(t)?L"是":L"否")+L"\r\n"+geometryReport(t);bool ok=atomicWrite(argv[argc-1],report.data(),report.size()*sizeof(wchar_t));LocalFree(argv);return ok?0:1;}
     for(int i=1;i<argc;i++)if(S(argv[i])==L"--ci")ciMode=true;
     for(int i=1;i<argc;i++)if(S(argv[i])==L"--skip-update-check")skipUpdate=true;
     if(testMode){S dir=argc>2?argv[argc-1]:L".";CreateDirectoryW(dir.c_str(),nullptr);FILE* file;_wfreopen_s(&file,(dir+L"\\test-results.txt").c_str(),L"w",stdout);bool ok=selfTest(dir,ciMode);fflush(stdout);LocalFree(argv);return ok?0:1;}
     LocalFree(argv);
-    if(slintHost&&(GetFileType(GetStdHandle(STD_INPUT_HANDLE))!=FILE_TYPE_PIPE||GetFileType(GetStdHandle(STD_OUTPUT_HANDLE))!=FILE_TYPE_PIPE))return 1;
+    if(slintHost&&!slintManager&&(GetFileType(GetStdHandle(STD_INPUT_HANDLE))!=FILE_TYPE_PIPE||GetFileType(GetStdHandle(STD_OUTPUT_HANDLE))!=FILE_TYPE_PIPE))return 1;
     if(slintHost&&slintTestDir.empty()){
         wchar_t fixture[32768]{};
         DWORD n=GetEnvironmentVariableW(L"SWB_SLINT_TEST_DIR",fixture,ARRAYSIZE(fixture));
@@ -1156,24 +1158,33 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show){
     if(waitParent){HANDLE parent=OpenProcess(SYNCHRONIZE,FALSE,waitParent);if(parent){DWORD result=WaitForSingleObject(parent,10000);CloseHandle(parent);if(result!=WAIT_OBJECT_0){MessageBoxW(nullptr,L"原窗口尚未退出，请退出原鼠卫兵后再以管理员身份运行。",L"鼠卫兵",MB_OK|MB_ICONINFORMATION);return 1;}}}
     elevated=isElevated();
     HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    // Isolated fixture commands must never discover or restore a live manager.
+    const wchar_t* windowClass=slintTestDir.empty()?L"ShuWeiBing.Window":L"ShuWeiBing.SlintTest.Window";
     // A single manager avoids competing launch queues and lost hidden-window ownership.
-    HANDLE mutex=CreateMutexW(nullptr,FALSE,!slintTestDir.empty()?L"Local\\ShuWeiBing.SlintTest.01":smokeMode?L"Local\\ShuWeiBing.Smoke.02":L"Local\\ShuWeiBing.Manager.01");if(!mutex){MessageBoxW(nullptr,L"无法取得程序运行锁。若已有以管理员身份运行的鼠卫兵，请先退出该程序后再打开。",L"鼠卫兵 · 启动提示",MB_OK|MB_ICONINFORMATION);if(SUCCEEDED(com))CoUninitialize();return 1;}if(GetLastError()==ERROR_ALREADY_EXISTS){HWND old=FindWindowW(L"ShuWeiBing.Window",nullptr);if(old){if(GetPropW(old,L"SWB.SlintHost"))PostMessageW(old,SlintShow,0,0);else{ShowWindow(old,SW_RESTORE);SetForegroundWindow(old);}}CloseHandle(mutex);if(SUCCEEDED(com))CoUninitialize();return 0;}
+    HANDLE mutex=CreateMutexW(nullptr,FALSE,!slintTestDir.empty()?L"Local\\ShuWeiBing.SlintTest.01":smokeMode?L"Local\\ShuWeiBing.Smoke.02":L"Local\\ShuWeiBing.Manager.01");if(!mutex){MessageBoxW(nullptr,L"无法取得程序运行锁。若已有以管理员身份运行的鼠卫兵，请先退出该程序后再打开。",L"鼠卫兵 · 启动提示",MB_OK|MB_ICONINFORMATION);if(SUCCEEDED(com))CoUninitialize();return 1;}if(GetLastError()==ERROR_ALREADY_EXISTS){HWND old=FindWindowW(windowClass,nullptr);if(old){if(GetPropW(old,L"SWB.SlintHost"))PostMessageW(old,SlintShow,0,0);else{ShowWindow(old,SW_RESTORE);SetForegroundWindow(old);}}CloseHandle(mutex);if(SUCCEEDED(com))CoUninitialize();return 0;}
     wchar_t local[MAX_PATH]{};if(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,local)!=S_OK){MessageBoxW(nullptr,L"无法找到用户配置目录。",L"鼠卫兵",MB_OK|MB_ICONERROR);return 1;}
     configDir=slintTestDir.empty()?S(local)+L"\\ShuWeiBing":slintTestDir;CreateDirectoryW(configDir.c_str(),nullptr);configPath=configDir+L"\\settings.dat";
     int source;loadSettings(configPath,cfg,source);if(source==2&&(fileExists(configPath)||fileExists(configPath+L".bak")))cfg.setupComplete=true;if(slintTestDir.empty()){if(cfg.path.empty())cfg.path=detectGame();loadHidden();}else{cfg.path.clear();cfg.filter=L"swb-slint-fixture-01";cfg.bossEnabled=false;}
     INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_LISTVIEW_CLASSES|ICC_STANDARD_CLASSES|ICC_HOTKEY_CLASS|ICC_LINK_CLASS};InitCommonControlsEx(&cc);
-    background=CreateSolidBrush(ui::Canvas);cardBrush=CreateSolidBrush(ui::Paper);WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.hInstance=h;wc.lpszClassName=L"ShuWeiBing.Window";wc.lpfnWndProc=proc;wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hbrBackground=background;wc.hIcon=LoadIconW(h,MAKEINTRESOURCEW(101));wc.hIconSm=wc.hIcon;RegisterClassExW(&wc);
+    background=CreateSolidBrush(ui::Canvas);cardBrush=CreateSolidBrush(ui::Paper);WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.hInstance=h;wc.lpszClassName=windowClass;wc.lpfnWndProc=proc;wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hbrBackground=background;wc.hIcon=LoadIconW(h,MAKEINTRESOURCEW(101));wc.hIconSm=wc.hIcon;RegisterClassExW(&wc);
     auto systemDpi=(UINT(WINAPI*)())GetProcAddress(GetModuleHandleW(L"user32.dll"),"GetDpiForSystem");if(systemDpi)dpi=(int)systemDpi();
     RECT initial{0,0,px(640),px(552)};AdjustWindowRectEx(&initial,WS_OVERLAPPEDWINDOW,FALSE,0);
     HWND w=CreateWindowExW(0,wc.lpszClassName,L"鼠卫兵 · 轻量窗口管家",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,initial.right-initial.left,initial.bottom-initial.top,nullptr,nullptr,h,nullptr);
     if(!w)return 1;DWORD corner=2;DwmSetWindowAttribute(w,33,&corner,sizeof(corner));taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");if(slintTestDir.empty())addTray();
     if(slintHost){
         SetPropW(w,L"SWB.SlintHost",(HANDLE)1);
-        auto input=CreateThread(nullptr,0,slintInput,w,0,nullptr);
-        if(!input){DestroyWindow(w);return 1;}
-        CloseHandle(input);
-        slintSettings();slintRows();
-        if(slintTestDir.empty())SetTimer(w,10,350,nullptr);
+        if(slintManager){
+            slintPanelVisible=false;
+            slintShowPanel();
+            if(!slintChild&&!trayReady){DestroyWindow(w);return 1;}
+            SetTimer(w,10,350,nullptr);
+        }else{
+            auto reader=new SlintReader{w,GetStdHandle(STD_INPUT_HANDLE)};
+            auto input=CreateThread(nullptr,0,slintInput,reader,0,nullptr);
+            if(!input){delete reader;DestroyWindow(w);return 1;}
+            CloseHandle(input);slintSettings();slintRows();
+            if(slintTestDir.empty())SetTimer(w,10,350,nullptr);
+        }
     }else{ShowWindow(w,show);UpdateWindow(w);}
     if(!slintHost&&!smokeMode)firstUse();
     if(!slintHost&&!smokeMode&&!skipUpdate&&cfg.autoUpdates)checkUpdates(false);

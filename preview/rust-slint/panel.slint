@@ -138,7 +138,7 @@ export component PreviewPanel inherits Window {
     background: #f2f6f5;
     width: 640px;
     height: root.expanded ? 780px : 590px;
-    icon: @image-url("../../assets/mouse-guardian.png");
+    icon: @image-url("mouse-guardian-256.png");
     in-out property <bool> expanded: false;
     in-out property <string> status-title: "鼠卫兵";
     in-out property <string> status: "正在连接窗口管理…";
@@ -157,6 +157,7 @@ export component PreviewPanel inherits Window {
     callback command(string);
     callback expand(bool);
     callback sync-size(bool);
+    callback save-on-park();
     callback select-client(string, bool);
     callback apply-volume(string, string);
     forward-focus: panel-focus;
@@ -173,7 +174,7 @@ export component PreviewPanel inherits Window {
         HorizontalLayout {
             height: 55px;
             spacing: 12px;
-            Image { source: @image-url("../../assets/mouse-guardian.png"); width: 48px; image-fit: contain; }
+            Image { source: @image-url("mouse-guardian-256.png"); width: 48px; image-fit: contain; }
             VerticalLayout {
                 alignment: center;
                 spacing: 3px;

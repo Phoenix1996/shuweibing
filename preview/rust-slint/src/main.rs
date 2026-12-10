@@ -3,8 +3,8 @@
 use std::{
     cell::RefCell,
     fmt::Write as _,
-    io::{BufRead, BufReader, Write},
-    process::{Child, ChildStdin, Command, Stdio},
+    io::{self, BufRead, BufReader, Write},
+    process::{Command, Stdio},
     rc::Rc,
     thread,
 };
@@ -31,14 +31,17 @@ fn decode(value: &str) -> Option<SharedString> {
     Some(String::from_utf16(&codes?).ok()?.into())
 }
 
-fn send(input: &Rc<RefCell<Option<ChildStdin>>>, line: &str) -> bool {
+type Pipe = Rc<RefCell<Option<Box<dyn Write>>>>;
+
+fn send(input: &Pipe, line: &str) -> bool {
     let mut slot = input.borrow_mut();
     slot.as_mut().is_some_and(|pipe| {
-        pipe.write_all(line.as_bytes()).is_ok() && pipe.write_all(b"\n").is_ok()
+        pipe.write_all(line.as_bytes()).and_then(|()| pipe.write_all(b"\n"))
+            .and_then(|()| pipe.flush()).is_ok()
     })
 }
 
-fn send_settings(panel: &PreviewPanel, input: &Rc<RefCell<Option<ChildStdin>>>) {
+fn send_settings(panel: &PreviewPanel, input: &Pipe) {
     let values = [
         panel.get_game_path(), panel.get_count(), panel.get_delay(),
         panel.get_client_width(), panel.get_client_height(), panel.get_opacity_percent(), panel.get_filter(),
@@ -107,6 +110,14 @@ fn read_host(output: impl std::io::Read, window: Weak<PreviewPanel>) {
             ["HIDE"] => {
                 let _ = window.upgrade_in_event_loop(|panel| { let _ = panel.hide(); });
             }
+            ["PARK"] => {
+                stopping = true;
+                let _ = window.upgrade_in_event_loop(|panel| {
+                    panel.invoke_save_on_park();
+                    let _ = slint::quit_event_loop();
+                });
+                break;
+            }
             ["SHOW", ..] => {
                 let _ = window.upgrade_in_event_loop(|panel| { let _ = panel.show(); });
             }
@@ -125,31 +136,35 @@ fn read_host(output: impl std::io::Read, window: Weak<PreviewPanel>) {
     }
 }
 
-fn start_host(wait_host: Option<u32>) -> std::io::Result<Child> {
+fn start_manager(wait_host: Option<u32>, expanded: bool) -> io::Result<()> {
     let core = std::env::current_exe()?.with_file_name("鼠卫兵核心.exe");
     let mut command = Command::new(core);
-    command.arg("--slint-host");
+    command.arg("--slint-manager");
+    if expanded {
+        command.arg("--expanded");
+    }
     if let Some(pid) = wait_host {
         command.arg("--wait-parent").arg(pid.to_string());
     }
-    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ())
 }
 
 fn main() -> Result<(), slint::PlatformError> {
-    let panel = PreviewPanel::new()?;
     let args: Vec<_> = std::env::args().skip(1).collect();
-    panel.set_expanded(args.iter().any(|arg| arg == "--expanded"));
+    let expanded = args.iter().any(|arg| arg == "--expanded");
+    let is_panel = args.iter().any(|arg| arg == "--slint-panel");
     let wait_host = args.windows(2)
         .find(|args| args[0] == "--wait-host")
         .and_then(|args| args[1].parse().ok());
-    let mut child = start_host(wait_host).ok();
-    let input = Rc::new(RefCell::new(child.as_mut().and_then(|child| child.stdin.take())));
-    if let Some(output) = child.as_mut().and_then(|child| child.stdout.take()) {
+    if !is_panel && start_manager(wait_host, expanded).is_ok() {
+        return Ok(());
+    }
+    let panel = PreviewPanel::new()?;
+    panel.set_expanded(expanded);
+    let input: Pipe = Rc::new(RefCell::new(is_panel.then(|| Box::new(io::stdout()) as Box<dyn Write>)));
+    if is_panel {
         let window = panel.as_weak();
-        thread::spawn(move || read_host(output, window));
-        if panel.get_expanded() {
-            send(&input, "details\t1");
-        }
+        thread::spawn(move || read_host(io::stdin(), window));
     } else {
         panel.set_status("找不到窗口管理核心。请从同一个目录运行两份程序。".into());
     }
@@ -200,22 +215,24 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     let window = panel.as_weak();
     let pipe = input.clone();
+    panel.on_save_on_park(move || {
+        if let Some(panel) = window.upgrade() {
+            send_settings(&panel, &pipe);
+        }
+    });
+    let window = panel.as_weak();
+    let pipe = input.clone();
     panel.window().on_close_requested(move || {
         if let Some(panel) = window.upgrade() {
             send_settings(&panel, &pipe);
         }
+        send(&pipe, "exit");
         let _ = slint::quit_event_loop();
         CloseRequestResponse::HideWindow
     });
     panel.show()?;
-    let result = slint::run_event_loop_until_quit();
-    input.borrow_mut().take(); // EOF requests normal host shutdown, including restoring hidden windows.
-    if let Some(mut host) = child {
-        // Keep the UI responsive when an owned confirmation is still open.
-        for _ in 0..80 {
-            if host.try_wait().ok().flatten().is_some() { break; }
-            thread::sleep(std::time::Duration::from_millis(25));
-        }
+    if is_panel {
+        send(&input, "ready");
     }
-    result
+    slint::run_event_loop_until_quit()
 }

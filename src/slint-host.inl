@@ -1,7 +1,12 @@
 // Local protocol over inherited anonymous pipes. Only the UI thread touches settings and windows.
-static constexpr UINT SlintCommand=WM_APP+20, SlintShow=WM_APP+21;
+static constexpr UINT SlintCommand=WM_APP+20, SlintShow=WM_APP+21, SlintDisconnected=WM_APP+22;
 static SRWLOCK slintMailboxLock=SRWLOCK_INIT;
 static std::string slintMailbox;
+static HANDLE slintOutput=nullptr, slintChild=nullptr;
+static DWORD slintChildPid=0;
+static bool slintReady=false, slintParked=false, slintReopen=false;
+struct SlintReader { HWND window; HANDLE input; };
+static DWORD WINAPI slintInput(void* context);
 
 static std::string slintEncode(const S& value){
     constexpr char digits[]="0123456789abcdef";
@@ -24,8 +29,10 @@ static bool slintDecode(const std::string& value,S& result){
     return true;
 }
 static void slintWrite(std::string line){
+    HANDLE output=slintManager?slintOutput:GetStdHandle(STD_OUTPUT_HANDLE);
+    if(slintManager&&(!output||!slintReady))return;
     line+='\n';DWORD written=0;
-    if(!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),line.data(),(DWORD)line.size(),&written,nullptr))
+    if(!WriteFile(output,line.data(),(DWORD)line.size(),&written,nullptr)&&!slintManager)
         PostMessageW(mainWindow,WM_CLOSE,0,0);
 }
 static void slintEvent(const char* kind,const S& value){
@@ -37,6 +44,17 @@ static S slintFrontendPath(){
     return length&&length<ARRAYSIZE(executable)?folderOf(executable)+L"\\鼠卫兵.exe":L"";
 }
 static HWND slintFrontendWindow(){
+    if(slintManager){
+        struct Lookup { DWORD pid; HWND window=nullptr; } match{slintChildPid};
+        if(!match.pid)return nullptr;
+        EnumWindows([](HWND window,LPARAM arg)->BOOL{
+            auto& target=*(Lookup*)arg;DWORD pid=0;
+            GetWindowThreadProcessId(window,&pid);
+            if(pid!=target.pid||!IsWindowVisible(window)||GetWindow(window,GW_OWNER)||text(window)!=L"鼠卫兵")return TRUE;
+            target.window=window;return FALSE;
+        },(LPARAM)&match);
+        return match.window;
+    }
     HWND window=FindWindowW(nullptr,L"鼠卫兵");DWORD pid=0;
     if(!window||!GetWindowThreadProcessId(window,&pid))return nullptr;
     HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
@@ -47,19 +65,90 @@ static HWND slintFrontendWindow(){
     CloseHandle(process);
     return matches?window:nullptr;
 }
+static bool slintLaunchPanel(){
+    auto frontend=slintFrontendPath();
+    if(frontend.empty())return false;
+    SECURITY_ATTRIBUTES inherit{sizeof(inherit),nullptr,TRUE};
+    HANDLE input=nullptr,output=nullptr,panelInput=nullptr,panelOutput=nullptr;
+    auto closePipe=[](HANDLE pipe){if(pipe)CloseHandle(pipe);};
+    auto releasePipes=[&](){closePipe(input);closePipe(output);closePipe(panelInput);closePipe(panelOutput);};
+    if(!CreatePipe(&panelInput,&output,&inherit,0)||!CreatePipe(&input,&panelOutput,&inherit,0)||
+       !SetHandleInformation(input,HANDLE_FLAG_INHERIT,0)||!SetHandleInformation(output,HANDLE_FLAG_INHERIT,0)){
+        releasePipes();return false;
+    }
+    SIZE_T size=0;
+    InitializeProcThreadAttributeList(nullptr,1,0,&size);
+    if(!size){releasePipes();return false;}
+    std::vector<unsigned char> attributes(size);
+    STARTUPINFOEXW startup{};
+    startup.lpAttributeList=(LPPROC_THREAD_ATTRIBUTE_LIST)attributes.data();
+    if(!InitializeProcThreadAttributeList(startup.lpAttributeList,1,0,&size)){releasePipes();return false;}
+    HANDLE inherited[]={panelInput,panelOutput};
+    startup.StartupInfo.cb=sizeof(startup);startup.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput=panelInput;startup.StartupInfo.hStdOutput=panelOutput;startup.StartupInfo.hStdError=panelOutput;
+    S command=L"\""+frontend+L"\" --slint-panel"+(detailsOpen?L" --expanded":L"");
+    PROCESS_INFORMATION child{};
+    bool started=UpdateProcThreadAttribute(startup.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,inherited,sizeof(inherited),nullptr,nullptr)
+        &&CreateProcessW(frontend.c_str(),command.data(),nullptr,nullptr,TRUE,EXTENDED_STARTUPINFO_PRESENT,nullptr,nullptr,&startup.StartupInfo,&child);
+    DeleteProcThreadAttributeList(startup.lpAttributeList);
+    if(!started){releasePipes();return false;}
+    closePipe(panelInput);closePipe(panelOutput);CloseHandle(child.hThread);
+    auto reader=new SlintReader{mainWindow,input};
+    HANDLE thread=CreateThread(nullptr,0,slintInput,reader,0,nullptr);
+    if(!thread){
+        delete reader;closePipe(input);closePipe(output);CloseHandle(child.hProcess);return false;
+    }
+    CloseHandle(thread);
+    slintOutput=output;slintChild=child.hProcess;slintChildPid=child.dwProcessId;
+    slintReady=false;slintParked=false;slintPanelVisible=true;
+    AllowSetForegroundWindow(child.dwProcessId);
+    return true;
+}
 static void slintShowPanel(){
+    if(slintManager){
+        if(slintChild&&slintParked){slintReopen=true;return;}
+        if(!slintChild){
+            slintReopen=false;
+            if(!slintLaunchPanel())MessageBoxW(mainWindow,L"无法启动界面。请确认鼠卫兵.exe 和鼠卫兵核心.exe 在同一目录。",L"鼠卫兵",MB_OK|MB_ICONWARNING);
+            return;
+        }
+    }
     slintPanelVisible=true;slintEvent("SHOW");
     if(HWND window=slintFrontendWindow()){
         if(IsIconic(window))ShowWindowAsync(window,SW_RESTORE);
         SetForegroundWindow(window);
     }
 }
+static void slintHidePanel(){
+    slintPanelVisible=false;
+    if(slintManager){
+        if(!slintChild)return;
+        persist();
+        slintParked=true;
+        slintWrite("PARK");
+    }else slintWrite("HIDE");
+}
 static void slintTrayTick(){
-    if(!trayReady||!slintPanelVisible)return;
-    HWND window=FindWindowW(nullptr,L"鼠卫兵");
-    if(window&&IsIconic(window)&&window==slintFrontendWindow()){
-        slintPanelVisible=false;slintWrite("HIDE");
+    if(slintManager&&slintParked&&!slintOutput){
+        if(slintChild&&WaitForSingleObject(slintChild,0)==WAIT_OBJECT_0){
+            CloseHandle(slintChild);slintChild=nullptr;slintChildPid=0;
+        }
+        if(!slintChild&&slintReopen)slintShowPanel();
     }
+    if(!trayReady||!slintPanelVisible)return;
+    HWND window=slintFrontendWindow();
+    if(window&&IsIconic(window))slintHidePanel();
+}
+static void slintDisconnected(){
+    if(slintOutput){CloseHandle(slintOutput);slintOutput=nullptr;}
+    slintReady=false;slintPanelVisible=false;
+    if(!slintParked)PostMessageW(mainWindow,WM_CLOSE,0,0);
+    else{persist();slintTrayTick();}
+}
+static void slintShutdown(){
+    slintWrite("QUIT");
+    if(slintOutput){CloseHandle(slintOutput);slintOutput=nullptr;}
+    if(slintChild){CloseHandle(slintChild);slintChild=nullptr;}
 }
 static std::string slintId(const Target& t){
     return std::to_string((uintptr_t)t.hwnd)+":"+std::to_string(t.pid)+":"+std::to_string(t.born);
@@ -116,6 +205,12 @@ static void slintCommand(){
         at=end+1;
     }
     const auto& action=parts.front();
+    if(action=="ready"&&slintManager){
+        slintReady=true;
+        if(slintParked){slintWrite("PARK");return;}
+        slintSettings();refresh();slintEvent("STATUS",text(statusWindow));return;
+    }
+    if(action=="exit"&&slintManager){PostMessageW(mainWindow,WM_CLOSE,0,0);return;}
     if(action=="settings"&&parts.size()==10){
         S fields[7];
         for(int i=0;i<7;i++)if(!slintDecode(parts[i+1],fields[i]))return;
@@ -145,7 +240,7 @@ static void slintCommand(){
     }
     if(action=="details"){detailsOpen=parts.size()==2&&parts[1]=="1";refresh();return;}
     if(action=="background"){
-        if(trayReady||addTray()){slintPanelVisible=false;slintWrite("HIDE");}
+        if((slintManager&&!slintTestDir.empty())||trayReady||addTray())slintHidePanel();
         else status(L"托盘暂不可用，可使用窗口最小化。");
         return;
     }
@@ -163,8 +258,10 @@ static void slintCommand(){
         if(action=="all"||action=="none")slintRows();
     }
 }
-static DWORD WINAPI slintInput(void* owner){
-    auto window=(HWND)owner;auto input=GetStdHandle(STD_INPUT_HANDLE);
+static DWORD WINAPI slintInput(void* context){
+    auto reader=(SlintReader*)context;
+    auto window=reader->window;auto input=reader->input;
+    delete reader;
     std::string command;char buffer[4096];DWORD length=0;bool tooLong=false;
     while(ReadFile(input,buffer,sizeof(buffer),&length,nullptr)&&length){
         for(DWORD i=0;i<length;i++){
@@ -175,13 +272,14 @@ static DWORD WINAPI slintInput(void* owner){
                     slintMailbox.swap(command);
                     ReleaseSRWLockExclusive(&slintMailboxLock);
                     SendMessageW(window,SlintCommand,0,0);
-                    if(!IsWindow(window))return 0;
+                    if(!IsWindow(window)){CloseHandle(input);return 0;}
                 }
                 command.clear();tooLong=false;
             }else if(command.size()<140000)command+=buffer[i];
             else tooLong=true;
         }
     }
-    PostMessageW(window,WM_CLOSE,0,0);
+    CloseHandle(input);
+    PostMessageW(window,slintManager?SlintDisconnected:WM_CLOSE,0,0);
     return 0;
 }
