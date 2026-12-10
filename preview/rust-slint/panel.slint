@@ -64,9 +64,14 @@ component Action inherits Rectangle {
         }
     }
     touch := TouchArea {
+        width: root.width;
+        height: root.height;
         clicked => { focus.focus(); root.clicked(); }
     }
     focus := FocusScope {
+        // Keep keyboard focus without covering the mouse target.
+        x: 0;
+        width: 0;
         key-pressed(event) => {
             if event.text == Key.Return || event.text == " " { root.clicked(); return accept; }
             return reject;
@@ -132,7 +137,7 @@ export component PreviewPanel inherits Window {
     default-font-size: 14px;
     background: #f2f6f5;
     width: 640px;
-    height: root.expanded ? 774px : 584px;
+    height: root.expanded ? 780px : 590px;
     icon: @image-url("../../assets/mouse-guardian.png");
     in-out property <bool> expanded: false;
     in-out property <string> status-title: "鼠卫兵";
@@ -217,7 +222,7 @@ export component PreviewPanel inherits Window {
             }
         }
         Card {
-            height: 184px;
+            height: 190px;
             VerticalLayout {
                 padding: 12px;
                 padding-left: 14px;
@@ -233,12 +238,12 @@ export component PreviewPanel inherits Window {
                 HorizontalLayout {
                     spacing: 8px;
                     FieldLabel { text: "宽"; width: 30px; }
-                    Field { width: 68px; text <=> root.client-width; input-type: number; edited => { root.sync-size(true); } }
+                    Field { width: 96px; height: 38px; text <=> root.client-width; input-type: number; edited => { root.sync-size(true); } }
                     FieldLabel { text: "高"; width: 25px; horizontal-alignment: center; }
-                    Field { width: 68px; text <=> root.client-height; input-type: number; edited => { root.sync-size(false); } }
+                    Field { width: 96px; height: 38px; text <=> root.client-height; input-type: number; edited => { root.sync-size(false); } }
                     CheckBox { text: "锁定 16:9"; checked <=> root.locked; toggled => { root.sync-size(true); } }
                     Rectangle { horizontal-stretch: 1; }
-                    Action { width: 122px; label: "应用尺寸"; clicked => { root.command("resize"); } }
+                    Action { width: 122px; height: 38px; label: "应用尺寸"; clicked => { root.command("resize"); } }
                 }
                 HorizontalLayout {
                     spacing: 8px;
