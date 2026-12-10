@@ -114,6 +114,11 @@ fn read_host(output: impl std::io::Read, window: Weak<PreviewPanel>) {
                     }
                 });
             }
+            ["BOSS", label] => {
+                if let Some(label) = decode(label) {
+                    let _ = window.upgrade_in_event_loop(move |panel| panel.set_boss_label(label));
+                }
+            }
             ["STATUS", message] => {
                 if let Some(message) = decode(message) {
                     let _ = window.upgrade_in_event_loop(move |panel| {
@@ -204,7 +209,7 @@ fn main() -> Result<(), slint::PlatformError> {
     panel.on_command(move |command| {
         if let Some(panel) = window.upgrade() {
             if let Some(pid) = host_pid.filter(|_| matches!(command.as_str(),
-                "admin" | "about" | "help" | "browse" | "scan" | "launch" | "close")) {
+                "admin" | "help" | "browse" | "scan" | "launch" | "close" | "boss-settings")) {
                 // The visible panel received the click. Its core owns the native dialogs.
                 unsafe { AllowSetForegroundWindow(pid) };
             }

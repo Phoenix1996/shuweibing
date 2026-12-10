@@ -2,6 +2,8 @@
 
 #include "ui.h"
 #include <commctrl.h>
+#include <shellapi.h>
+#include <string>
 
 namespace help {
 struct Card {ui::Symbol icon; const wchar_t* title; const wchar_t* detail;};
@@ -28,17 +30,34 @@ inline constexpr Topic topics[]={
 };
 inline HWND window=nullptr;
 struct View {
-    HWND tabs[ARRAYSIZE(topics)]{},close=nullptr,titles[3]{},details[3]{};
+    HWND tabs[ARRAYSIZE(topics)]{},close=nullptr,project=nullptr,titles[3]{},details[3]{};
     HFONT body=nullptr,bold=nullptr;
     UINT dpi=96;
     int selected=0;
+    std::wstring about;
     int px(int value)const{return MulDiv(value,dpi,96);}
 };
 inline void refresh(HWND w,View& view){
-    for(int i=0;i<3;i++){
-        SetWindowTextW(view.titles[i],topics[view.selected].cards[i].title);
-        SetWindowTextW(view.details[i],topics[view.selected].cards[i].detail);
+    Card cards[3];
+    const auto& topic=topics[view.selected];
+    for(int i=0;i<3;i++)cards[i]=topic.cards[i];
+    if(!view.about.empty()){
+        if(view.selected==0)cards[2].detail=L"如果游戏以管理员身份运行，点击主面板右上角的「管理员启动」。";
+        if(view.selected==3){
+            cards[0].detail=L"点击「窗口管理」右侧的「高级设置」，在表格中勾选目标。";
+            cards[1].detail=L"默认 Ctrl + Alt + H。再按一次恢复同一批窗口。点击主面板上的「老板键」可更改或停用。";
+        }
+        if(view.selected==5){
+            cards[1].title=L"试用版更新";
+            cards[1].detail=L"更新时请同时替换界面和核心两个程序文件。";
+            cards[2].detail=view.about.c_str();
+        }
     }
+    for(int i=0;i<3;i++){
+        SetWindowTextW(view.titles[i],cards[i].title);
+        SetWindowTextW(view.details[i],cards[i].detail);
+    }
+    if(view.project)ShowWindow(view.project,view.selected==5?SW_SHOW:SW_HIDE);
     InvalidateRect(w,nullptr,TRUE);
 }
 inline void layout(HWND w,View& view){
@@ -58,6 +77,7 @@ inline void layout(HWND w,View& view){
         move(view.details[i],70,y+35,r.right-view.px(106),44);
     }
     MoveWindow(view.close,r.right-view.px(110),r.bottom-view.px(47),view.px(90),view.px(30),TRUE);
+    if(view.project)MoveWindow(view.project,view.px(20),r.bottom-view.px(47),view.px(96),view.px(30),TRUE);
 }
 inline void fonts(View& view){
     if(view.body)DeleteObject(view.body);
@@ -66,6 +86,7 @@ inline void fonts(View& view){
     view.bold=CreateFontW(-view.px(16),0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Microsoft YaHei UI");
     for(auto item:{view.close,view.details[0],view.details[1],view.details[2]})SendMessageW(item,WM_SETFONT,(WPARAM)view.body,TRUE);
     for(auto tab:view.tabs)SendMessageW(tab,WM_SETFONT,(WPARAM)view.body,TRUE);
+    if(view.project)SendMessageW(view.project,WM_SETFONT,(WPARAM)view.body,TRUE);
     for(auto item:view.titles)SendMessageW(item,WM_SETFONT,(WPARAM)view.bold,TRUE);
 }
 inline LRESULT CALLBACK proc(HWND w,UINT message,WPARAM wp,LPARAM lp){
@@ -73,6 +94,7 @@ inline LRESULT CALLBACK proc(HWND w,UINT message,WPARAM wp,LPARAM lp){
     switch(message){
     case WM_CREATE:{
         view=new View;
+        if(auto about=(const wchar_t*)((CREATESTRUCTW*)lp)->lpCreateParams)view->about=about;
         SetWindowLongPtrW(w,GWLP_USERDATA,(LONG_PTR)view);
         view->dpi=GetDpiForWindow(w);
         HINSTANCE instance=(HINSTANCE)GetWindowLongPtrW(w,GWLP_HINSTANCE);
@@ -85,6 +107,7 @@ inline LRESULT CALLBACK proc(HWND w,UINT message,WPARAM wp,LPARAM lp){
             view->details[i]=add(L"STATIC",L"",SS_LEFT,120+i);
         }
         view->close=add(L"BUTTON",L"关闭",WS_TABSTOP|BS_OWNERDRAW,IDCANCEL);
+        if(!view->about.empty())view->project=add(L"BUTTON",L"项目主页",WS_TABSTOP|BS_OWNERDRAW,130);
         fonts(*view);layout(w,*view);refresh(w,*view);
         return 0;
     }
@@ -96,6 +119,7 @@ inline LRESULT CALLBACK proc(HWND w,UINT message,WPARAM wp,LPARAM lp){
     }break;
     case WM_COMMAND:
         if(LOWORD(wp)==IDCANCEL){DestroyWindow(w);return 0;}
+        if(view&&view->project&&LOWORD(wp)==130){ShellExecuteW(w,L"open",L"https://github.com/Phoenix1996/shuweibing",nullptr,nullptr,SW_SHOWNORMAL);return 0;}
         if(view&&LOWORD(wp)>=101&&LOWORD(wp)<101+ARRAYSIZE(topics)){
             view->selected=LOWORD(wp)-101;
             for(auto tab:view->tabs)InvalidateRect(tab,nullptr,FALSE);
@@ -141,7 +165,7 @@ inline LRESULT CALLBACK proc(HWND w,UINT message,WPARAM wp,LPARAM lp){
     }
     return DefWindowProcW(w,message,wp,lp);
 }
-inline void open(HWND owner,HINSTANCE instance){
+inline void open(HWND owner,HINSTANCE instance,const wchar_t* about=nullptr){
     if(window&&GetWindow(window,GW_OWNER)!=owner)DestroyWindow(window);
     if(window){
         SetWindowPos(window,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW);
@@ -161,7 +185,7 @@ inline void open(HWND owner,HINSTANCE instance){
     window=CreateWindowExW(WS_EX_DLGMODALFRAME,cls.lpszClassName,L"鼠卫兵 · 使用说明",style,
         centered(parent.left,parent.right,width,monitor.rcWork.left,monitor.rcWork.right),
         centered(parent.top,parent.bottom,height,monitor.rcWork.top,monitor.rcWork.bottom),
-        width,height,owner,nullptr,instance,nullptr);
+        width,height,owner,nullptr,instance,const_cast<wchar_t*>(about));
     if(window){
         SetWindowPos(window,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW);
         SetForegroundWindow(window);SetFocus(GetDlgItem(window,101));

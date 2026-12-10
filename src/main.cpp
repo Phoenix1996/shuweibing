@@ -26,6 +26,7 @@
 #include "audio.h"
 #include "ui.h"
 #include "help.h"
+#include "boss-dialog.h"
 
 using S = std::wstring;
 struct Settings {
@@ -55,6 +56,7 @@ static const UINT TrayMessage=WM_APP+1;
 static UINT taskbarCreated;
 static NOTIFYICONDATAW tray{};
 static bool elevated=false, bossRegistered=false, bossActive=false, bossPanelVisible=false, bossBusy=false;
+static HWND bossDialog;
 static int bossRegistration=3010, registeredKey=0, registeredMods=0, bossTicks=0;
 static std::map<HWND,Target> bossHidden;
 static Settings cfg;
@@ -511,23 +513,43 @@ static S hotkeyName(int key,int mods){
     UINT scan=MapVirtualKeyW(key,MAPVK_VK_TO_VSC_EX);LONG bits=(scan&0xff)<<16;if(scan&0xff00)bits|=1<<24;wchar_t label[80]{};
     if(GetKeyNameTextW(bits,label,80))name+=label;else name+=L"键 "+std::to_wstring(key);return name;
 }
-static bool registerBoss(bool enable,int key,int mods,bool notify=true){
-    if(!enable){if(bossRegistered)UnregisterHotKey(mainWindow,bossRegistration);bossRegistered=false;return true;}
-    if(!validBossKey(key,mods)){if(notify)status(L"请选择 Ctrl/Alt 组合键或 F1–F11；F12 为系统保留键。");return false;}
-    if(bossRegistered&&registeredKey==key&&registeredMods==mods)return true;
+static S changeBossRegistration(bool enable,int key,int mods,const Settings* settings=nullptr){
+    if(enable&&!validBossKey(key,mods))return L"请选择含 Ctrl 或 Alt 的组合键，或按 F1 至 F11。";
+    // Hold the original registration until both the replacement and settings are ready.
+    bool replacement=enable&&(!bossRegistered||registeredKey!=key||registeredMods!=mods);
     int next=bossRegistration==3010?3011:3010;
-    if(!RegisterHotKey(mainWindow,next,mods|MOD_NOREPEAT,key)){if(notify)status(L"老板键已被其他程序占用或系统保留，请换一个组合；原快捷键继续有效。");return false;}
-    if(bossRegistered)UnregisterHotKey(mainWindow,bossRegistration);
-    bossRegistration=next;bossRegistered=true;registeredKey=key;registeredMods=mods;return true;
+    if(replacement&&!RegisterHotKey(mainWindow,next,mods|MOD_NOREPEAT,key))
+        return L"快捷键已被其他程序占用或被系统保留。原快捷键继续有效。";
+    if(settings&&!saveSettings(configPath,*settings)){
+        if(replacement)UnregisterHotKey(mainWindow,next);
+        return L"老板键保存失败。原设置继续有效。";
+    }
+    if(bossRegistered&&(!enable||replacement))UnregisterHotKey(mainWindow,bossRegistration);
+    if(replacement){bossRegistration=next;registeredKey=key;registeredMods=mods;}
+    bossRegistered=enable;
+    return {};
+}
+static bool registerBoss(bool enable,int key,int mods,bool notify=true){
+    auto error=changeBossRegistration(enable,key,mods);
+    if(!error.empty()&&notify)status(error);
+    return error.empty();
+}
+static S applyBossKey(Settings candidate,bool enable,WORD chosen){
+    candidate.bossEnabled=enable;
+    if(enable){candidate.bossKey=LOBYTE(chosen);candidate.bossMods=hotkeyModifiers(chosen);}
+    auto error=changeBossRegistration(enable,candidate.bossKey,candidate.bossMods,&candidate);
+    if(!error.empty())return error;
+    cfg=candidate;SendMessageW(controls[BossEnabled],BM_SETCHECK,cfg.bossEnabled?BST_CHECKED:BST_UNCHECKED,0);
+    SendMessageW(controls[BossKey],HKM_SETHOTKEY,hotkeyControlValue(cfg.bossKey,cfg.bossMods),0);
+    set(QuickKey,cfg.bossEnabled?L"老板键  "+hotkeyName(cfg.bossKey,cfg.bossMods):L"老板键已停用");
+    status(cfg.bossEnabled?L"老板键已保存："+hotkeyName(cfg.bossKey,cfg.bossMods)+L" · 按一次隐藏，再按恢复。":L"老板键已停用；已隐藏的窗口仍可点击“显示”恢复。");
+    return {};
 }
 static void saveBossKey(bool disable=false){
-    Settings candidate;if(!collect(candidate))return;WORD chosen=(WORD)SendMessageW(controls[BossKey],HKM_GETHOTKEY,0,0);
-    candidate.bossEnabled=!disable&&SendMessageW(controls[BossEnabled],BM_GETCHECK,0,0)==BST_CHECKED;
-    if(candidate.bossEnabled){candidate.bossKey=LOBYTE(chosen);candidate.bossMods=hotkeyModifiers(chosen);}
-    if(!registerBoss(candidate.bossEnabled,candidate.bossKey,candidate.bossMods))return;
-    if(!saveSettings(configPath,candidate)){registerBoss(cfg.bossEnabled,cfg.bossKey,cfg.bossMods,false);status(L"老板键保存失败，已恢复原设置。");return;}
-    cfg=candidate;SendMessageW(controls[BossEnabled],BM_SETCHECK,cfg.bossEnabled?BST_CHECKED:BST_UNCHECKED,0);
-    status(cfg.bossEnabled?L"老板键已保存："+hotkeyName(cfg.bossKey,cfg.bossMods)+L" · 按一次隐藏，再按恢复。":L"老板键已停用；已隐藏的窗口仍可点击“显示”恢复。");
+    Settings candidate;if(!collect(candidate))return;
+    WORD chosen=(WORD)SendMessageW(controls[BossKey],HKM_GETHOTKEY,0,0);
+    auto error=applyBossKey(candidate,!disable&&SendMessageW(controls[BossEnabled],BM_GETCHECK,0,0)==BST_CHECKED,chosen);
+    if(!error.empty())status(error);
 }
 static void bossFinishTick(){
     bool settled=true;
@@ -933,7 +955,7 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     case WM_NOTIFY:if(((NMHDR*)lp)->hwndFrom==listWindow){auto header=(NMHDR*)lp;if(header->code==LVN_ITEMCHANGED&&!loadingList)summary();if(header->code==NM_CLICK){auto hit=(NMITEMACTIVATE*)lp;if(hit->iSubItem==4)editRowVolume(hit->iItem);else if(hit->iSubItem==5)applyRowVolume(hit->iItem);}if(header->code==NM_CUSTOMDRAW){auto draw=(NMLVCUSTOMDRAW*)lp;if(draw->nmcd.dwDrawStage==CDDS_PREPAINT)return CDRF_NOTIFYITEMDRAW;if(draw->nmcd.dwDrawStage==CDDS_ITEMPREPAINT)return CDRF_NOTIFYSUBITEMDRAW;if(draw->nmcd.dwDrawStage==(CDDS_ITEMPREPAINT|CDDS_SUBITEM)&&draw->iSubItem>=4)draw->clrText=RGB(35,111,106);}}if(((NMHDR*)lp)->hwndFrom==controls[About]&&(((NMHDR*)lp)->code==NM_CLICK||((NMHDR*)lp)->code==NM_RETURN))about();return 0;
     case updates::Message:receiveUpdate((updates::Result*)lp);return 0;
     case WM_APP+2:{auto result=(ScanResult*)lp;EnableWindow(controls[AutoFind],TRUE);if(slintHost?(!slintPanelVisible||!slintFrontendWindow()):(!IsWindowVisible(w)||IsIconic(w))){delete pendingScan;pendingScan=result;status(L"文件夹扫描已完成，打开面板后选择客户端。");}else{selectDiscovered(*result);delete result;}return 0;}
-    case WM_HOTKEY:if(bossRegistered&&(int)wp==bossRegistration&&!(GetForegroundWindow()==w&&GetFocus()==controls[BossKey]))toggleBoss();return 0;
+    case WM_HOTKEY:if(!bossDialog&&bossRegistered&&(int)wp==bossRegistration&&!(GetForegroundWindow()==w&&GetFocus()==controls[BossKey]))toggleBoss();return 0;
     case TrayMessage:if(LOWORD(lp)==WM_LBUTTONDBLCLK||LOWORD(lp)==NIN_SELECT||LOWORD(lp)==NIN_KEYSELECT)openPanel();else if(LOWORD(lp)==WM_CONTEXTMENU||LOWORD(lp)==WM_RBUTTONUP)trayMenu();return 0;
     case WM_COMMAND:if(HIWORD(wp)==EN_CHANGE&&(LOWORD(wp)==Width||LOWORD(wp)==Height)){sizeChanged(LOWORD(wp));return 0;}if(HIWORD(wp)==BN_CLICKED)switch(LOWORD(wp)){
         case IDCANCEL:if(launchRemaining||!startupWindows.empty()){stopStartup();refresh();status(L"已取消剩余启动及等待，已启动的客户端继续运行。");}return 0;
@@ -949,7 +971,11 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         case Mute:changeAudio();break;
         case Pick:EnableWindow(controls[Pick],FALSE);SetTimer(w,2,3000,nullptr);status(L"请在 3 秒内切换到要管理的游戏窗口。");break;
         case Resize:case Arrange:case Alpha:case Hide:case Show:operate(LOWORD(wp));break;
-        case Help:help::open(dialogOwner(),instance);break;
+        case Help:{
+            S about;
+            if(slintHost)about=L"阴阳师窗口管家 · "+updates::currentVersion()+L" Rust / Slint 试用版\r\n作者 Phoenix Feng。感谢摸鼠小工具带来的启发。";
+            help::open(dialogOwner(),instance,about.empty()?nullptr:about.c_str());break;
+        }
         }return 0;
     case WM_TIMER:switch(wp){
         case 1:launchOne();break;
@@ -1115,6 +1141,7 @@ static bool selfTest(const S& dir,bool ciMode=false){
     int collisionKey='A';bool reserved=false;for(;collisionKey<='Z';collisionKey++)if(RegisterHotKey(panel,3099,testMods|MOD_NOREPEAT,collisionKey)){reserved=true;break;}
     int previousId=bossRegistration;
     check(reserved&&!registerBoss(true,collisionKey,testMods,false)&&bossRegistered&&bossRegistration==previousId&&registeredKey==testKey,"conflicting boss key preserves original registration");
+    check(reserved&&!applyBossKey(cfg,true,hotkeyControlValue(collisionKey,testMods)).empty()&&cfg.bossKey==testKey&&bossRegistration==previousId,"saving a conflicting boss key preserves the shortcut and settings");
     if(reserved)UnregisterHotKey(panel,3099);
     SendMessageW(controls[BossKey],HKM_SETHOTKEY,hotkeyControlValue(testKey,testMods),0);saveBossKey();Settings loadedBoss;int bossSource=0;
     check(loadSettings(configPath,loadedBoss,bossSource)&&loadedBoss.bossKey==testKey&&loadedBoss.bossMods==testMods,"custom boss key saved through native settings controls");

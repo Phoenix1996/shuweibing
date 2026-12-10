@@ -176,6 +176,9 @@ static void slintReportPath(const S& path){
     LaunchSpec plan;S error;
     slintWrite("PATH\t"+slintEncode(path)+(resolveLaunch(path,L"",plan,error)?"\t1":"\t0"));
 }
+static void slintBossState(){
+    slintEvent("BOSS",cfg.bossEnabled?L"老板键  "+hotkeyName(cfg.bossKey,cfg.bossMods):L"老板键已停用");
+}
 static void slintSettings(){
     std::string line="SETTINGS";
     for(int id:{Path,Count,Delay,Width,Height,Opacity,Filter})line+="\t"+slintEncode(value(id));
@@ -185,6 +188,31 @@ static void slintSettings(){
     for(auto& monitor:monitors)line+="\t"+slintEncode(monitor.name);
     slintWrite(line);
     slintReportPath(value(Path));
+    slintBossState();
+}
+static INT_PTR CALLBACK slintBossDialog(HWND dialog,UINT message,WPARAM wp,LPARAM){
+    switch(message){
+    case WM_INITDIALOG:
+        bossDialog=dialog;
+        SendDlgItemMessageW(dialog,IDC_BOSS_CHORD,HKM_SETHOTKEY,hotkeyControlValue(cfg.bossKey,cfg.bossMods),0);
+        if(!cfg.bossEnabled){
+            SetDlgItemTextW(dialog,IDC_BOSS_MESSAGE,L"老板键当前已停用。");
+            EnableWindow(GetDlgItem(dialog,IDC_BOSS_DISABLE),FALSE);
+        }
+        return TRUE;
+    case WM_COMMAND:{
+        int id=LOWORD(wp);
+        if(id==IDCANCEL){EndDialog(dialog,IDCANCEL);return TRUE;}
+        if(id!=IDOK&&id!=IDC_BOSS_DISABLE)return FALSE;
+        WORD chord=(WORD)SendDlgItemMessageW(dialog,IDC_BOSS_CHORD,HKM_GETHOTKEY,0,0);
+        auto error=applyBossKey(cfg,id==IDOK,chord);
+        if(error.empty())EndDialog(dialog,IDOK);
+        else SetDlgItemTextW(dialog,IDC_BOSS_MESSAGE,error.c_str());
+        return TRUE;
+    }
+    case WM_DESTROY:bossDialog=nullptr;break;
+    }
+    return FALSE;
 }
 static void slintAdmin(){
     if(elevated){status(L"当前已以系统管理员身份运行。");return;}
@@ -225,23 +253,10 @@ static void slintCommand(){
     if(action=="path-check"&&parts.size()==2){
         S path;if(slintDecode(parts[1],path))slintReportPath(path);return;
     }
-    if(action=="about"){
-        HWND owner=dialogOwner();
-        S title=L"鼠卫兵 "+updates::currentVersion()+L" · Rust / Slint 试用版";
-        TASKDIALOG_BUTTON buttons[]={{100,L"打开使用说明"},{101,L"项目主页"}};
-        TASKDIALOGCONFIG dialog{sizeof(dialog)};
-        dialog.hwndParent=owner;
-        dialog.dwFlags=TDF_ALLOW_DIALOG_CANCELLATION|TDF_POSITION_RELATIVE_TO_WINDOW;
-        dialog.pszWindowTitle=L"关于鼠卫兵";
-        dialog.pszMainInstruction=title.c_str();
-        dialog.pszContent=L"作者：Phoenix Feng\n阴阳师窗口管家\n界面使用 Slint，窗口管理由 Win32 核心负责。";
-        dialog.dwCommonButtons=TDCBF_CLOSE_BUTTON;
-        dialog.cButtons=ARRAYSIZE(buttons);dialog.pButtons=buttons;
-        int choice=0;
-        if(SUCCEEDED(TaskDialogIndirect(&dialog,&choice,nullptr,nullptr))){
-            if(choice==100)help::open(owner,instance);
-            if(choice==101)ShellExecuteW(owner,L"open",L"https://github.com/Phoenix1996/shuweibing",nullptr,nullptr,SW_SHOWNORMAL);
-        }
+    if(action=="boss-settings"){
+        INT_PTR result=DialogBoxParamW(instance,MAKEINTRESOURCEW(IDD_BOSS_SETTINGS),dialogOwner(),slintBossDialog,0);
+        if(result==IDOK)slintBossState();
+        if(result==-1)status(L"无法打开老板键设置。");
         return;
     }
     if(action=="settings"&&parts.size()==10){

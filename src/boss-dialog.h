@@ -1,0 +1,6 @@
+#pragma once
+
+#define IDD_BOSS_SETTINGS 105
+#define IDC_BOSS_CHORD 201
+#define IDC_BOSS_DISABLE 202
+#define IDC_BOSS_MESSAGE 203

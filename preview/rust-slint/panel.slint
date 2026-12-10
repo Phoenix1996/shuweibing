@@ -62,6 +62,8 @@ component Action inherits Rectangle {
         }
         Text {
             text: root.label;
+            max-width: root.width - (root.icon == "" ? 10px : 34px);
+            overflow: elide;
             font-size: 13px;
             font-weight: root.primary || root.outlined ? 600 : 400;
             color: root.primary ? white : root.destructive ? Palette.danger : root.outlined || root.quiet ? Palette.accent : Palette.ink;
@@ -150,7 +152,7 @@ export component PreviewPanel inherits Window {
     default-font-size: 14px;
     background: #f2f6f5;
     width: 640px;
-    height: root.expanded ? 718px : 528px;
+    height: root.expanded ? 628px : 438px;
     icon: @image-url("mouse-guardian-256.png");
     in-out property <bool> expanded: false;
     in-out property <string> status: "正在连接窗口管理…";
@@ -167,6 +169,7 @@ export component PreviewPanel inherits Window {
     in property <[Client]> clients;
     in property <bool> administrator;
     in-out property <bool> game-ready;
+    in property <string> boss-label: "老板键";
     callback command(string);
     callback expand(bool);
     callback sync-size(bool);
@@ -186,19 +189,10 @@ export component PreviewPanel inherits Window {
         padding: 14px;
         spacing: 8px;
         HorizontalLayout {
-            height: 52px;
-            spacing: 12px;
-            Image { source: @image-url("mouse-guardian-256.png"); width: 48px; image-fit: contain; }
-            VerticalLayout {
-                alignment: center;
-                spacing: 3px;
-                Text { text: "鼠卫兵"; font-size: 25px; font-weight: 700; color: Palette.ink; }
-                HorizontalLayout {
-                    spacing: 6px;
-                    FieldLabel { text: "阴阳师窗口管家"; color: Palette.muted; font-size: 13px; }
-                    Action { width: 64px; height: 23px; quiet: true; label: "关于"; clicked => { root.command("about"); } }
-                }
-            }
+            height: 42px;
+            spacing: 10px;
+            Image { source: @image-url("mouse-guardian-256.png"); width: 40px; image-fit: contain; }
+            FieldLabel { text: "鼠卫兵"; font-size: 23px; font-weight: 700; }
             Rectangle { horizontal-stretch: 1; }
             VerticalLayout {
                 alignment: center;
@@ -216,33 +210,15 @@ export component PreviewPanel inherits Window {
             }
         }
         Card {
-            height: 136px;
+            height: 102px;
             VerticalLayout {
-                padding: 12px;
+                padding: 10px;
                 padding-left: 14px;
                 padding-right: 14px;
                 spacing: 8px;
                 HorizontalLayout {
-                    SectionTitle { icon: "\u{e768}"; label: "游戏启动"; }
-                    Rectangle { horizontal-stretch: 1; }
-                    HorizontalLayout {
-                        spacing: 7px;
-                        VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: 9px; height: 9px; border-radius: 5px;
-                                background: root.game-ready ? #26a45e : #a3afad;
-                            }
-                        }
-                        FieldLabel {
-                            text: root.game-ready ? "路径已就绪" : root.game-path == "" ? "请设置路径" : "请检查路径";
-                            color: root.game-ready ? Palette.accent : Palette.muted;
-                            font-size: 12px;
-                        }
-                    }
-                }
-                HorizontalLayout {
                     spacing: 8px;
+                    FieldLabel { text: "游戏启动"; font-size: 17px; font-weight: 600; }
                     Field {
                         text <=> root.game-path;
                         font-family: "Microsoft YaHei UI";
@@ -259,6 +235,18 @@ export component PreviewPanel inherits Window {
                     FieldLabel { text: "间隔"; color: Palette.muted; }
                     Field { width: 68px; text <=> root.delay; input-type: number; }
                     FieldLabel { text: "ms"; color: Palette.muted; }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 9px; height: 9px; border-radius: 5px;
+                            background: root.game-ready ? #26a45e : #a3afad;
+                        }
+                    }
+                    FieldLabel {
+                        text: root.game-ready ? "路径已就绪" : root.game-path == "" ? "请设置路径" : "请检查路径";
+                        color: root.game-ready ? Palette.accent : Palette.muted;
+                        font-size: 12px;
+                    }
                     Rectangle { horizontal-stretch: 1; }
                     Action { width: 85px; label: "批量关闭"; destructive: true; clicked => { root.command("close"); } }
                     Action { width: 152px; label: "启动 / 多开"; icon: "\u{e768}"; primary: true; clicked => { root.command("launch"); } }
@@ -281,7 +269,14 @@ export component PreviewPanel inherits Window {
                     }
                     VerticalLayout { alignment: center; Tag { label: root.clients.length + " 个客户端"; } }
                     Rectangle { horizontal-stretch: 1; }
+                    Action { width: 158px; quiet: true; label: root.boss-label; clicked => { root.command("boss-settings"); } }
                     Action { width: 72px; label: "刷新"; icon: "\u{e72c}"; clicked => { root.command("refresh"); } }
+                    Action {
+                        width: 104px;
+                        label: root.expanded ? "收起设置" : "高级设置";
+                        icon: root.expanded ? "\u{e70d}" : "\u{e76c}";
+                        clicked => { root.expanded = !root.expanded; root.expand(root.expanded); }
+                    }
                 }
                 HorizontalLayout {
                     spacing: 8px;
@@ -310,16 +305,6 @@ export component PreviewPanel inherits Window {
                     Action { width: 75px; label: "隐藏"; icon: "\u{ed1a}"; clicked => { root.command("hide"); } }
                     Action { width: 75px; label: "显示"; icon: "\u{e890}"; clicked => { root.command("show"); } }
                 }
-            }
-        }
-        Card {
-            height: 38px;
-            HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 14px;
-                Action { width: 194px; label: root.expanded ? "收起窗口列表" : "窗口选择 / 高级设置"; icon: root.expanded ? "\u{e70d}" : "\u{e76c}"; destructive: false; clicked => { root.expanded = !root.expanded; root.expand(root.expanded); } }
-                Rectangle { horizontal-stretch: 1; }
-                FieldLabel { text: "老板键  Ctrl + Alt + H"; color: Palette.muted; font-size: 12px; }
             }
         }
         if root.expanded : Card {
