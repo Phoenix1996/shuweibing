@@ -2,17 +2,17 @@
 
 # 鼠卫兵 · ShuWeiBing
 
-Windows 阴阳师窗口管家，0.4.0。界面使用 Rust / Slint，窗口操作由 C++17 / Win32 核心负责。
+Windows 阴阳师窗口管家，0.4.1。界面使用 Rust / Slint，窗口操作由 C++17 / Win32 核心负责。
 
 **作者：Phoenix Feng** · [MIT 许可证](LICENSE)
 
-[下载新版 ZIP](https://github.com/Phoenix1996/shuweibing/releases/latest) · [下载原生兼容版 EXE](https://github.com/Phoenix1996/shuweibing/releases/latest/download/ShuWeiBing.exe) · [自动构建](https://github.com/Phoenix1996/shuweibing/actions/workflows/release.yml) · [反馈问题](https://github.com/Phoenix1996/shuweibing/issues) · [更新记录](CHANGELOG.md)
+[下载新版 EXE](https://github.com/Phoenix1996/shuweibing/releases/latest/download/ShuWeiBing.exe) · [下载 ZIP 和查看版本说明](https://github.com/Phoenix1996/shuweibing/releases/latest) · [自动构建](https://github.com/Phoenix1996/shuweibing/actions/workflows/release.yml) · [反馈问题](https://github.com/Phoenix1996/shuweibing/issues) · [更新记录](CHANGELOG.md)
 
 独立开发，面向阴阳师手游 PC **MuMu模拟器专版**；与网易、阴阳师和 MuMu 没有官方隶属、认证或背书关系。
 
 ## 下载与快速开始
 
-面向 Windows 10 / 11 x64。下载并完整解压 `ShuWeiBing-<版本>-windows-x64.zip`，打开 `鼠卫兵.exe`。请将 `鼠卫兵核心.exe` 放在同一目录。切换或更新时先退出旧版，已有配置会继续使用。原生兼容版可直接打开 `ShuWeiBing.exe`，并支持原生版的自动更新。发布程序尚未进行代码签名。
+面向 Windows 10 / 11 x64。下载 `ShuWeiBing.exe` 后直接运行，即可打开新版界面。ZIP 也包含同一程序，以及完整文档与许可。确认程序内的更新后会自动切换到新版界面，已有配置会继续使用。发布程序尚未进行代码签名。
 
 1. 安装游戏，建议使用下文的官方专版下载入口。
 2. 点“查找”或选择游戏的 `Launch.exe`。
@@ -33,7 +33,7 @@ Windows 阴阳师窗口管家，0.4.0。界面使用 Rust / Slint，窗口操作
 | 批量关闭 | 确认后正常关闭，并识别游戏退出提示自动确认 |
 | 周三提醒 | 本机时间周三 9 点后首次多开提醒一次，可先保留一个客户端更新 |
 | 独立声音 | 按所选客户端控制音量，静音可联动它直接启动的 CC 播放器 |
-| 软件更新 | 新界面版从 Release 下载 ZIP，原生版可在软件内检查并安装更新 |
+| 软件更新 | 启动时可自动检查 GitHub Release，确认后下载、校验并重启到新版 |
 
 ## 运行
 
@@ -99,9 +99,9 @@ Windows 阴阳师窗口管家，0.4.0。界面使用 Rust / Slint，窗口操作
 
 ## 关于与自动更新
 
-新版界面的版本、作者和项目链接在“说明 → 托盘与关于”。更新新版界面时，从 Release 下载 ZIP 并同时替换两份程序。
+版本、作者和项目链接在“说明 → 托盘与关于”。在“更新设置”里可手动检查更新，也可关闭“启动时自动检查更新”。启动检查只运行一次后台请求。面板未在前台或正在启动游戏时，可稍后从该入口或托盘提示查看更新。
 
-原生兼容版的“关于·更新”可打开项目 GitHub 首页、手动检查更新、查看许可说明，也可关闭“启动时自动检查更新”。发现更新时该入口显示“有更新”。启动检查只运行一次后台请求。面板未在前台或正在启动游戏时，可稍后从该入口或托盘提示查看更新。
+原生旧版确认更新后会安装新版单文件。0.4.0 单独下载的 Rust / Slint ZIP 没有内置检查入口，使用这个包的用户需手动运行一次新版单文件，之后可在程序内更新。
 
 检查只访问本项目的 GitHub 最新正式 Release；确认后下载同一版本的 EXE 与 SHA256 文件，通过校验和及程序版本核对后再交接。下载失败、校验失败或交接失败会保留当前程序。替换时先备份原文件为 `<原程序名>.backup`，旧进程退出后替换并重启，配置目录保留；安装目录需有写入权限。校验用于检测内容一致性，不能替代发行者身份验证。
 
@@ -117,16 +117,15 @@ Windows 阴阳师窗口管家，0.4.0。界面使用 Rust / Slint，窗口操作
 ./src/setup-zig.ps1
 $version=./src/get-version.ps1
 $zig='./.build/toolchain/zig-x86_64-windows-0.15.2/zig.exe'
-$core="./dist/$version/鼠卫兵核心.exe"
-./src/build.ps1 -Zig $zig -Output $core
 cargo build --locked --release --manifest-path preview/rust-slint/Cargo.toml
+./src/build.ps1 -Zig $zig -RustFrontend './preview/rust-slint/target/release/swb-slint-rust.exe'
 ```
 
-完整验证脚本会编译专用测试程序，验证 DPI 行为、配置恢复及独立进程的重复启动。打包将界面和核心放到同一目录。
+完整验证脚本会编译专用测试程序，验证 DPI 行为、配置恢复及独立进程的重复启动。正式程序会启动内置界面，收起到托盘时释放界面进程。
 
 ```powershell
-./src/test.ps1 -Zig $zig -Executable $core
-./src/package.ps1 -RustFrontend './preview/rust-slint/target/release/swb-slint-rust.exe'
+./src/test.ps1 -Zig $zig
+./src/package.ps1
 ```
 
 内置测试不操作游戏窗口。`--smoke-test` 显示管理界面并在约 4.5 秒后自动退出。

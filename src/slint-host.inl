@@ -72,7 +72,8 @@ static HWND dialogOwner(){
     return mainWindow;
 }
 static bool slintLaunchPanel(){
-    auto frontend=slintFrontendPath();
+    bool bundled=slintBundle::available(instance);
+    auto frontend=bundled?slintBundle::prepare(instance,elevated):slintFrontendPath();
     if(frontend.empty())return false;
     SECURITY_ATTRIBUTES inherit{sizeof(inherit),nullptr,TRUE};
     HANDLE input=nullptr,output=nullptr,panelInput=nullptr,panelOutput=nullptr;
@@ -95,7 +96,8 @@ static bool slintLaunchPanel(){
     S command=L"\""+frontend+L"\" --slint-panel --host-pid "+std::to_wstring(GetCurrentProcessId())+(detailsOpen?L" --expanded":L"");
     PROCESS_INFORMATION child{};
     bool started=UpdateProcThreadAttribute(startup.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,inherited,sizeof(inherited),nullptr,nullptr)
-        &&CreateProcessW(frontend.c_str(),command.data(),nullptr,nullptr,TRUE,EXTENDED_STARTUPINFO_PRESENT,nullptr,nullptr,&startup.StartupInfo,&child);
+        &&CreateProcessW(frontend.c_str(),command.data(),nullptr,nullptr,TRUE,EXTENDED_STARTUPINFO_PRESENT,nullptr,
+            bundled?slintBundle::directory.c_str():nullptr,&startup.StartupInfo,&child);
     DeleteProcThreadAttributeList(startup.lpAttributeList);
     if(!started){releasePipes();return false;}
     closePipe(panelInput);closePipe(panelOutput);CloseHandle(child.hThread);
@@ -115,7 +117,7 @@ static void slintShowPanel(){
         if(slintChild&&slintParked){slintReopen=true;return;}
         if(!slintChild){
             slintReopen=false;
-            if(!slintLaunchPanel())MessageBoxW(mainWindow,L"无法启动界面。请确认鼠卫兵.exe 和鼠卫兵核心.exe 在同一目录。",L"鼠卫兵",MB_OK|MB_ICONWARNING);
+            if(!slintLaunchPanel())MessageBoxW(mainWindow,L"无法启动鼠卫兵界面，请检查本机文件权限后重试。",L"鼠卫兵",MB_OK|MB_ICONWARNING);
             return;
         }
     }
@@ -154,7 +156,11 @@ static void slintDisconnected(){
 static void slintShutdown(){
     slintWrite("QUIT");
     if(slintOutput){CloseHandle(slintOutput);slintOutput=nullptr;}
-    if(slintChild){CloseHandle(slintChild);slintChild=nullptr;}
+    if(slintChild){
+        if(slintBundle::available(instance))WaitForSingleObject(slintChild,1500);
+        CloseHandle(slintChild);slintChild=nullptr;
+    }
+    slintBundle::cleanup();
 }
 static std::string slintId(const Target& t){
     return std::to_string((uintptr_t)t.hwnd)+":"+std::to_string(t.pid)+":"+std::to_string(t.born);
@@ -215,6 +221,7 @@ static INT_PTR CALLBACK slintBossDialog(HWND dialog,UINT message,WPARAM wp,LPARA
     return FALSE;
 }
 static void slintAdmin(){
+    if(slintBundle::available(instance)){restartAdmin();return;}
     if(elevated){status(L"当前已以系统管理员身份运行。");return;}
     Settings next;if(!collect(next))return;
     if(!saveSettings(configPath,next)){status(L"无法保存设置，请稍后重试。");return;}

@@ -5,6 +5,10 @@
 102 RCDATA "../LICENSE"
 103 RCDATA "third_party/yyjson/LICENSE"
 104 RCDATA "../NOTICE.md"
+#ifdef SWB_BUNDLED_SLINT
+106 RCDATA "../.build/slint-bundle-panel.exe"
+107 RCDATA "third_party/slint/GPL-3.0-only.txt"
+#endif
 IDD_BOSS_SETTINGS DIALOGEX 0, 0, 235, 98
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "老板键设置"
@@ -18,8 +22,8 @@ BEGIN
  PUSHBUTTON "取消", IDCANCEL, 176, 76, 50, 14
 END
 1 VERSIONINFO
-FILEVERSION 0,4,0,0
-PRODUCTVERSION 0,4,0,0
+FILEVERSION 0,4,1,0
+PRODUCTVERSION 0,4,1,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0
 FILEOS VOS_NT_WINDOWS32
@@ -30,9 +34,9 @@ BEGIN
   BLOCK "040904B0"
   BEGIN
    VALUE "FileDescription", "鼠卫兵 — 轻量窗口管家\0"
-   VALUE "FileVersion", "0.4.0\0"
+   VALUE "FileVersion", "0.4.1\0"
    VALUE "ProductName", "鼠卫兵\0"
-   VALUE "ProductVersion", "0.4.0\0"
+   VALUE "ProductVersion", "0.4.1\0"
    VALUE "OriginalFilename", "鼠卫兵.exe\0"
    VALUE "CompanyName", "Phoenix Feng\0"
    VALUE "LegalCopyright", "Copyright (c) 2026 Phoenix Feng and contributors\0"

@@ -27,6 +27,7 @@
 #include "ui.h"
 #include "help.h"
 #include "boss-dialog.h"
+#include "slint-bundle.h"
 
 using S = std::wstring;
 struct Settings {
@@ -596,7 +597,7 @@ static void restartAdmin(){
     if(!saveSettings(configPath,next)){status(L"设置保存失败，请稍后重试管理员启动。");return;}cfg=next;
     wchar_t executable[32768]{};if(!GetModuleFileNameW(nullptr,executable,32768))return;
     S parameters=L"--wait-parent "+std::to_wstring(GetCurrentProcessId()),directory=folderOf(executable);
-    SHELLEXECUTEINFOW request{sizeof(request)};request.fMask=SEE_MASK_NOCLOSEPROCESS;request.hwnd=mainWindow;request.lpVerb=L"runas";request.lpFile=executable;request.lpParameters=parameters.c_str();request.lpDirectory=directory.c_str();request.nShow=SW_SHOWNORMAL;
+    SHELLEXECUTEINFOW request{sizeof(request)};request.fMask=SEE_MASK_NOCLOSEPROCESS;request.hwnd=dialogOwner();request.lpVerb=L"runas";request.lpFile=executable;request.lpParameters=parameters.c_str();request.lpDirectory=directory.c_str();request.nShow=SW_SHOWNORMAL;
     if(!ShellExecuteExW(&request)){DWORD error=GetLastError();status(error==ERROR_CANCELLED?L"已取消管理员启动，当前程序继续运行。":L"管理员启动失败。"+winError(error));return;}
     if(request.hProcess)CloseHandle(request.hProcess);SendMessageW(mainWindow,WM_CLOSE,0,0);
 }
@@ -900,14 +901,16 @@ static void receiveUpdate(updates::Result* result){
     if(result->download){S error;if(updates::handoff(result->file,error)){delete result;SendMessageW(mainWindow,WM_CLOSE,0,0);return;}status(error);delete result;return;}
     if(result->release.version.empty()){if(result->manual)status(L"当前已是最新版本。");delete result;return;}
     delete pendingUpdate;pendingUpdate=result;SetWindowTextW(controls[About],L"<a>有更新</a>");
-    if(result->manual||(IsWindowVisible(mainWindow)&&GetForegroundWindow()==mainWindow&&startupWindows.empty()&&arrangement.rows.empty())){pendingUpdate=nullptr;showUpdate(result);}
+    HWND owner=dialogOwner();
+    if(IsWindowVisible(owner)&&IsWindowEnabled(owner)&&!IsIconic(owner)&&(result->manual||(GetForegroundWindow()==owner&&startupWindows.empty()&&arrangement.rows.empty()))){pendingUpdate=nullptr;showUpdate(result);}
     else if(trayReady){tray.uFlags=NIF_INFO;wcscpy_s(tray.szInfoTitle,L"鼠卫兵有新版本");wcscpy_s(tray.szInfo,L"打开鼠卫兵，查看并确认更新。");tray.dwInfoFlags=NIIF_INFO;Shell_NotifyIconW(NIM_MODIFY,&tray);tray.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP|NIF_SHOWTIP;}
 }
 static void about(){
     if(pendingUpdate){auto result=pendingUpdate;pendingUpdate=nullptr;showUpdate(result);return;}
     TASKDIALOG_BUTTON buttons[]={{101,L"打开 GitHub 首页"},{102,L"检查更新"},{103,L"查看许可证"}};
-    TASKDIALOGCONFIG dialog{};dialog.cbSize=sizeof(dialog);dialog.hwndParent=mainWindow;dialog.dwFlags=TDF_ALLOW_DIALOG_CANCELLATION|TDF_POSITION_RELATIVE_TO_WINDOW|(cfg.autoUpdates?TDF_VERIFICATION_FLAG_CHECKED:0);dialog.pszWindowTitle=L"关于鼠卫兵";dialog.pszMainInstruction=L"鼠卫兵 · Phoenix Feng";dialog.pszContent=L"感谢摸鼠小工具激发项目想法，初版页面的功能组织和设计也参考了它。\n主要代码编写、修复与验证由 Codex 协助完成。\n\n独立开源项目，使用 MIT 许可证。";dialog.pszVerificationText=L"启动时自动检查更新";dialog.cButtons=3;dialog.pButtons=buttons;int choice=0;BOOL automatic=cfg.autoUpdates;
-    if(SUCCEEDED(TaskDialogIndirect(&dialog,&choice,nullptr,&automatic))){cfg.autoUpdates=automatic!=FALSE;persist();if(choice==101)ShellExecuteW(mainWindow,L"open",L"https://github.com/Phoenix1996/shuweibing",nullptr,nullptr,SW_SHOWNORMAL);if(choice==102)checkUpdates(true);if(choice==103)ShellExecuteW(mainWindow,L"open",L"https://github.com/Phoenix1996/shuweibing/blob/main/NOTICE.md",nullptr,nullptr,SW_SHOWNORMAL);}
+    HWND owner=dialogOwner();
+    TASKDIALOGCONFIG dialog{};dialog.cbSize=sizeof(dialog);dialog.hwndParent=owner;dialog.dwFlags=TDF_ALLOW_DIALOG_CANCELLATION|TDF_POSITION_RELATIVE_TO_WINDOW|(cfg.autoUpdates?TDF_VERIFICATION_FLAG_CHECKED:0);dialog.pszWindowTitle=L"软件更新";dialog.pszMainInstruction=L"鼠卫兵 · GitHub Release";dialog.pszContent=L"发现更高版本后，经确认再下载、校验并重启。";dialog.pszVerificationText=L"启动时自动检查更新";dialog.cButtons=3;dialog.pButtons=buttons;int choice=0;BOOL automatic=cfg.autoUpdates;
+    if(SUCCEEDED(TaskDialogIndirect(&dialog,&choice,nullptr,&automatic))){cfg.autoUpdates=automatic!=FALSE;persist();if(choice==101)ShellExecuteW(owner,L"open",L"https://github.com/Phoenix1996/shuweibing",nullptr,nullptr,SW_SHOWNORMAL);if(choice==102)checkUpdates(true);if(choice==103)ShellExecuteW(owner,L"open",L"https://github.com/Phoenix1996/shuweibing/blob/main/NOTICE.md",nullptr,nullptr,SW_SHOWNORMAL);}
 }
 static void showPendingDialogs(){
     if(slintHost&&(!slintPanelVisible||!slintFrontendWindow()))return;
@@ -979,9 +982,9 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         case Pick:EnableWindow(controls[Pick],FALSE);SetTimer(w,2,3000,nullptr);status(L"请在 3 秒内切换到要管理的游戏窗口。");break;
         case Resize:case Arrange:case Alpha:case Hide:case Show:operate(LOWORD(wp));break;
         case Help:{
-            S about;
-            if(slintHost)about=L"阴阳师窗口管家 · "+updates::currentVersion()+L" Rust / Slint\r\n作者 Phoenix Feng。感谢摸鼠小工具带来的启发。";
-            help::open(dialogOwner(),instance,about.empty()?nullptr:about.c_str());break;
+            S description;
+            if(slintHost)description=L"阴阳师窗口管家 · "+updates::currentVersion()+L" Rust / Slint\r\n作者 Phoenix Feng。感谢摸鼠小工具带来的启发。";
+            help::open(dialogOwner(),instance,{description.empty()?nullptr:description.c_str(),slintBundle::available(instance)?about:nullptr});break;
         }
         }return 0;
     case WM_TIMER:switch(wp){
@@ -1246,6 +1249,30 @@ static bool selfTest(const S& dir,bool ciMode=false){
     check(targets.size()==3&&startupWindows.empty()&&launchRemaining==0&&cfg.wednesdayFillDay==0&&text(statusWindow).find(L"无需启动")!=S::npos,"at or above the fill target, no process starts or closes and only status text is shown");
     stopStartup();stopArrangement();sendCloseRequests(launched,true);for(auto& child:launched){HANDLE p=OpenProcess(SYNCHRONIZE|PROCESS_TERMINATE,FALSE,child.pid);if(p){if(WaitForSingleObject(p,2000)!=WAIT_OBJECT_0)TerminateProcess(p,1);CloseHandle(p);}}manualTargets.clear();
     check(FindResourceW(instance,MAKEINTRESOURCEW(102),RT_RCDATA)&&FindResourceW(instance,MAKEINTRESOURCEW(103),RT_RCDATA),"standalone executable embeds project and bundled library licenses");
+    if(slintBundle::available(instance)){
+        check(FindResourceW(instance,MAKEINTRESOURCEW(107),RT_RCDATA)!=nullptr,"portable release embeds the Slint GPL license");
+        slintHost=slintManager=true;elevated=isElevated();
+        set(Filter,L"swb-slint-bundle-test");
+        auto waitFor=[](auto ready){
+            ULONGLONG deadline=GetTickCount64()+8000;
+            MSG message{};
+            while(!ready()&&GetTickCount64()<deadline){
+                while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
+                Sleep(20);
+            }
+            return ready();
+        };
+        auto ready=[](){return slintReady&&slintFrontendWindow();};
+        bool opened=slintLaunchPanel()&&waitFor(ready);
+        check(opened,"single executable launches the embedded Rust panel");
+        if(opened){
+            slintHidePanel();bool parked=waitFor([](){return !slintChild;});
+            check(parked&&slintLaunchPanel()&&waitFor(ready),"embedded Rust panel can close for the tray and reopen");
+        }
+        auto panelFile=slintBundle::executable;
+        slintShutdown();slintHost=slintManager=false;
+        check(!panelFile.empty()&&!fileExists(panelFile),"embedded Rust panel is removed after exit");
+    }
     // Hosted runners may lack Explorer; keep the full tray check on desktops.
     if(ciMode&&!FindWindowW(L"Shell_TrayWnd",nullptr))printf("SKIP system tray icon registration: no Explorer shell in CI\n");
     else check(addTray(),"system tray icon registration");
@@ -1280,6 +1307,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show){
     for(int i=1;i<argc;i++)if(S(argv[i])==L"--skip-update-check")skipUpdate=true;
     if(testMode){S dir=argc>2?argv[argc-1]:L".";CreateDirectoryW(dir.c_str(),nullptr);FILE* file;_wfreopen_s(&file,(dir+L"\\test-results.txt").c_str(),L"w",stdout);bool ok=selfTest(dir,ciMode);fflush(stdout);LocalFree(argv);return ok?0:1;}
     LocalFree(argv);
+    if(!slintHost&&slintBundle::available(instance))slintHost=slintManager=true;
     if(slintHost&&!slintManager&&(GetFileType(GetStdHandle(STD_INPUT_HANDLE))!=FILE_TYPE_PIPE||GetFileType(GetStdHandle(STD_OUTPUT_HANDLE))!=FILE_TYPE_PIPE))return 1;
     if(slintHost&&slintTestDir.empty()){
         wchar_t fixture[32768]{};
@@ -1319,7 +1347,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show){
         }
     }else{ShowWindow(w,show);UpdateWindow(w);}
     if(!slintHost&&!smokeMode)firstUse();
-    if(!slintHost&&!smokeMode&&!skipUpdate&&cfg.autoUpdates)checkUpdates(false);
+    if((!slintHost||(slintManager&&slintBundle::available(instance)))&&slintTestDir.empty()&&!smokeMode&&!skipUpdate&&cfg.autoUpdates)checkUpdates(false);
     if(!hidden.empty())status(L"找到上次隐藏的 "+std::to_wstring(hidden.size())+L" 个窗口；点击“显示”可恢复。");
     else if(source==1)status(L"配置损坏，已恢复有效备份。窗口管理可正常使用。");else if(source==2&&fileExists(configPath))status(L"配置及备份无法读取，已使用默认设置；重新填写后会安全保存。");
     if(!smokeMode&&cfg.bossEnabled&&!registerBoss(true,cfg.bossKey,cfg.bossMods))status(L"老板键暂不可用，请展开设置更换快捷键；其余功能可正常使用。");

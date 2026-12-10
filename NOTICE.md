@@ -14,7 +14,7 @@ Copyright (c) 2026 Phoenix Feng and contributors
 
 ## 构建工具与系统组件
 
-- ZIP 中的 Rust / Slint 界面二进制与 [Slint 1.16.1](https://github.com/slint-ui/slint/tree/v1.16.1) 一同按 GPL-3.0-only 分发。Rust 界面自身编写的源码继续按项目 MIT 许可证提供。对应源码与构建脚本见 [v0.4.0 标签](https://github.com/Phoenix1996/shuweibing/tree/v0.4.0)，依赖版本固定于 `preview/rust-slint/Cargo.lock`。许可文本和依赖来源随包放在 `licenses/rust/`。
+- 正式单文件中的 Rust / Slint 界面二进制与 [Slint 1.16.1](https://github.com/slint-ui/slint/tree/v1.16.1) 一同按 GPL-3.0-only 分发。项目原创源码继续按 MIT 许可证提供。每个 Release 都链接对应的源码标签与构建脚本，依赖版本固定于 `preview/rust-slint/Cargo.lock`。GPL 文本内置于单文件资源，完整许可与依赖来源随同版本 ZIP 放在 `licenses/rust/`。
 - 内置界面字体是 Noto Sans SC 子集，按 SIL OFL 1.1 分发。许可位于 `preview/rust-slint/fonts/OFL.txt` 和发布包 `licenses/NotoSansSC-OFL.txt`。
 - 内置 [yyjson 0.12.0](https://github.com/ibireme/yyjson)，用于严格解析 GitHub Release JSON；固定来源提交 `8b4a38dc994a110abaec8a400615567bd996105f`。版权归其作者与贡献者，采用 MIT 许可证；完整声明位于 `src/third_party/yyjson/LICENSE`，随 ZIP 的 `licenses/yyjson-LICENSE.txt` 分发，并嵌入单文件程序资源。
 - Zig 0.15.2 是构建工具，项目未将编译器打入应用发布包。Zig 及其依赖的许可请查阅 [Zig 官方仓库](https://github.com/ziglang/zig)及下载包附带的许可文件。

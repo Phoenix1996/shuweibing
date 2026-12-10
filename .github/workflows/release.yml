@@ -40,12 +40,12 @@ jobs:
         run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
       - name: Build Rust / Slint panel
         run: cargo build --locked --release --manifest-path preview/rust-slint/Cargo.toml
-      - name: Build Windows core and compatibility executable
-        run: ./src/build.ps1 -Zig './.build/toolchain/zig-x86_64-windows-0.15.2/zig.exe' -Output './dist/${{ steps.version.outputs.version }}/鼠卫兵核心.exe'
+      - name: Build portable Windows executable with embedded Slint panel
+        run: ./src/build.ps1 -Zig './.build/toolchain/zig-x86_64-windows-0.15.2/zig.exe' -RustFrontend './preview/rust-slint/target/release/swb-slint-rust.exe'
       - name: Test owned windows and processes
-        run: ./src/test.ps1 -Zig './.build/toolchain/zig-x86_64-windows-0.15.2/zig.exe' -Executable './dist/${{ steps.version.outputs.version }}/鼠卫兵核心.exe' -CI
+        run: ./src/test.ps1 -Zig './.build/toolchain/zig-x86_64-windows-0.15.2/zig.exe' -CI
       - name: Package with attribution and checksums
-        run: ./src/package.ps1 -RustFrontend './preview/rust-slint/target/release/swb-slint-rust.exe'
+        run: ./src/package.ps1
       - name: Save release package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
