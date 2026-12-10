@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Zig,[switch]$CI)
+param([Parameter(Mandatory=$true)][string]$Zig,[string]$Executable,[switch]$CI)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $Zig=(Resolve-Path -LiteralPath $Zig).Path
@@ -11,7 +11,8 @@ if($LASTEXITCODE -ne 0){throw 'DPI 测试程序编译失败'}
 $testArgs=@('--self-test')
 if($CI){$testArgs+='--ci'}
 $testArgs+=("`"{0}`"" -f $testDir)
-$process=Start-Process -FilePath (Join-Path $root "dist\$version\鼠卫兵.exe") -ArgumentList $testArgs -WindowStyle Hidden -PassThru
+if(!$Executable){$Executable=Join-Path $root "dist\$version\鼠卫兵.exe"}
+$process=Start-Process -FilePath $Executable -ArgumentList $testArgs -WindowStyle Hidden -PassThru
 if(!$process.WaitForExit(120000)){
     $process.Kill()
     throw '内置测试超过 120 秒，已结束该测试进程'

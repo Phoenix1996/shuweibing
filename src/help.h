@@ -48,7 +48,7 @@ inline void refresh(HWND w,View& view){
             cards[1].detail=L"默认 Ctrl + Alt + H。再按一次恢复同一批窗口。点击主面板上的「老板键」可更改或停用。";
         }
         if(view.selected==5){
-            cards[1].title=L"试用版更新";
+            cards[1].title=L"软件更新";
             cards[1].detail=L"更新时请同时替换界面和核心两个程序文件。";
             cards[2].detail=view.about.c_str();
         }
