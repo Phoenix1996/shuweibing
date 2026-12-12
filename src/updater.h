@@ -13,5 +13,5 @@ bool handoff(const std::wstring& file,std::wstring& error);
 // Returns -1 for normal startup; update helper mode never loads user settings.
 int applyMode(int argc,wchar_t** argv);
 bool probe(const std::wstring& output);
-void selfTest(const std::wstring& dir,const std::function<void(bool,const char*)>& check);
+void selfTest(const std::wstring& dir,const std::wstring& probe,const std::function<void(bool,const char*)>& check);
 }

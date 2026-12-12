@@ -67,6 +67,7 @@ def run(host, probe, scratch):
 
         try:
             config = expect(lambda m: m[0] == "SETTINGS", "settings")
+            expect(lambda m: m == ["LAUNCH", ""], "idle launch state")
             send("path-check", encode(str(image)))
             expect(lambda m: m == ["PATH", encode(str(image)), "1"], "valid launch path")
             launcher = folder / "Launch.exe"
@@ -95,10 +96,19 @@ def run(host, probe, scratch):
             expect(lambda m: m[0] == "ROW" and m[1] == key and decode(m[3]) == "已隐藏", "hide")
             send("show")
             expect(lambda m: m[0] == "ROW" and m[1] == key and decode(m[3]) == "显示中", "restore")
+            # The probe exits without a window when invoked without arguments.
+            # Exclude the existing fixture so a Wednesday run stays single-client.
+            fields[0], fields[1], fields[6] = encode(str(image)), encode("1"), encode("__swb_empty_test__")
+            send("settings", *fields, "1", "0")
+            send("launch")
+            expect(lambda m: m == ["LAUNCH", encode("等待窗口就绪")], "waiting for the launched probe")
+            send("cancel")
+            expect(lambda m: m == ["LAUNCH", ""], "launch button restored")
+            expect(lambda m: m[0] == "STATUS" and "已取消剩余启动" in decode(m[1]), "cancel confirmation")
             backend.stdin.close()
             assert backend.wait(timeout=5) == 0
             assert fixture.poll() is None
-            print("PASS settings, launch readiness, selection, real resize, stale identity, bounds, hide, restore and graceful shutdown")
+            print("PASS settings, launch readiness, selection, real resize, stale identity, bounds, hide, restore, launch cancellation and graceful shutdown")
         finally:
             if not backend.stdin.closed:
                 backend.stdin.close()

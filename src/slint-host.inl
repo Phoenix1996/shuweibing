@@ -185,6 +185,12 @@ static void slintReportPath(const S& path){
 static void slintBossState(){
     slintEvent("BOSS",cfg.bossEnabled?L"老板键  "+hotkeyName(cfg.bossKey,cfg.bossMods):L"老板键已停用");
 }
+static void slintLaunchState(){
+    if(startupWindows.empty()&&!launchRemaining)slintEvent("LAUNCH");
+    else slintEvent("LAUNCH",launchRemaining
+        ? L"启动中 "+std::to_wstring(launchTotal-launchRemaining)+L"/"+std::to_wstring(launchTotal)
+        : L"等待窗口就绪");
+}
 static void slintSettings(){
     std::string line="SETTINGS";
     for(int id:{Path,Count,Delay,Width,Height,Opacity,Filter})line+="\t"+slintEncode(value(id));
@@ -195,6 +201,7 @@ static void slintSettings(){
     slintWrite(line);
     slintReportPath(value(Path));
     slintBossState();
+    slintLaunchState();
 }
 static INT_PTR CALLBACK slintBossDialog(HWND dialog,UINT message,WPARAM wp,LPARAM){
     switch(message){

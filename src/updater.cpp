@@ -143,7 +143,7 @@ int applyMode(int argc,wchar_t** argv){
     bool ok=replaceFile(self,target);if(!ok&&!noRestart)MessageBoxW(nullptr,L"无法替换原程序，已保留原文件。请检查安装目录权限，或从 GitHub 下载后手动更新。",L"鼠卫兵 · 更新失败",MB_OK|MB_ICONWARNING);
     if(!noRestart)reopen(target);return ok?0:1;
 }
-void selfTest(const S& dir,const std::function<void(bool,const char*)>& check){
+void selfTest(const S& dir,const S& probe,const std::function<void(bool,const char*)>& check){
     std::array<int,3> a{},b{};check(version(L"0.3.10",a)&&version(L"0.3.9",b)&&a>b&&!version(L"0.3.3evil",b),"update versions compare numerically and reject suffix injection");
     check(quote(L"C:\\中文 空格\\app.exe")==L"\"C:\\中文 空格\\app.exe\"","update helper quotes Unicode paths with spaces");
     auto json=[](const std::string& s){return std::vector<unsigned char>(s.begin(),s.end());};
@@ -162,9 +162,9 @@ void selfTest(const S& dir,const std::function<void(bool,const char*)>& check){
     bool replaced=replaceFile(source,old)&&readFile(old,bytes)&&readFile(old+L".backup",backup);check(replaced&&bytes==json("new")&&backup==json("old"),"update replacement preserves prior binary as a backup");
     check(!replaceFile(fixture+L"\\missing",old)&&readFile(old,bytes)&&bytes==json("new"),"failed update copy leaves the current binary intact");
     // End-to-end helper waits on and replaces only a dedicated synthetic parent.
-    S probe=ownPath();probe=probe.substr(0,probe.find_last_of(L"\\"))+L"\\..\\..\\.build\\dpi-probe.exe";S parentFile=fixture+L"\\parent.exe",helperFile=fixture+L"\\helper.exe",record=fixture+L"\\parent.txt";
-    CopyFileW(probe.c_str(),parentFile.c_str(),FALSE);CopyFileW(ownPath().c_str(),helperFile.c_str(),FALSE);DeleteFileW(record.c_str());S command=quote(parentFile)+L" --hold "+quote(record);STARTUPINFOW startup{sizeof(startup)};PROCESS_INFORMATION parent{};HANDLE applying=nullptr;S error;bool integrated=false;
-    if(CreateProcessW(parentFile.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&parent)){
+    S parentFile=fixture+L"\\parent.exe",helperFile=fixture+L"\\helper.exe",record=fixture+L"\\parent.txt";
+    bool staged=CopyFileW(probe.c_str(),parentFile.c_str(),FALSE)&&CopyFileW(ownPath().c_str(),helperFile.c_str(),FALSE);DeleteFileW(record.c_str());S command=quote(parentFile)+L" --hold "+quote(record);STARTUPINFOW startup{sizeof(startup)};PROCESS_INFORMATION parent{};HANDLE applying=nullptr;S error;bool integrated=false;
+    if(staged&&CreateProcessW(parentFile.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&parent)){
         CloseHandle(parent.hThread);ULONGLONG until=GetTickCount64()+4000;while(GetTickCount64()<until&&!readFile(record,bytes))Sleep(20);
         if(bytes.size()>=4){S contents((const wchar_t*)bytes.data(),bytes.size()/2);HWND w=(HWND)(uintptr_t)_wcstoui64(contents.c_str()+1,nullptr,10);
             if(helper(helperFile,parentFile,parent.dwProcessId,true,error,&applying)){PostMessageW(w,WM_CLOSE,0,0);if(WaitForSingleObject(applying,5000)==WAIT_OBJECT_0){DWORD code=1;GetExitCodeProcess(applying,&code);std::vector<unsigned char> actual,expected;integrated=code==0&&readFile(parentFile,actual)&&readFile(helperFile,expected)&&sha256(actual)==sha256(expected);}CloseHandle(applying);}

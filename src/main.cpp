@@ -68,6 +68,7 @@ static S slintTestDir;
 static void slintEvent(const char* kind,const S& value=L"");
 static void slintRows();
 static void slintSettings();
+static void slintLaunchState();
 static void slintShowPanel();
 static void slintHidePanel();
 static HWND slintFrontendWindow();
@@ -419,7 +420,12 @@ static BOOL CALLBACK findFixtureWindow(HWND window,LPARAM context){auto fixture=
 struct CaptionSearch {const wchar_t* caption;bool found=false;};
 static BOOL CALLBACK findChildCaption(HWND window,LPARAM context){auto search=(CaptionSearch*)context;if(text(window)==search->caption){search->found=true;return FALSE;}return TRUE;}
 static bool childHasCaption(HWND parent,const wchar_t* caption){CaptionSearch search{caption};EnumChildWindows(parent,findChildCaption,(LPARAM)&search);return search.found;}
-static void stopStartup(){KillTimer(mainWindow,1);KillTimer(mainWindow,6);launchRemaining=0;fillingStartup=false;startupWindows.clear();EnableWindow(controls[Launch],TRUE);}
+static void stopStartup(){
+    KillTimer(mainWindow,1);KillTimer(mainWindow,6);
+    launchRemaining=0;fillingStartup=false;startupWindows.clear();
+    EnableWindow(controls[Launch],TRUE);
+    if(slintHost)slintLaunchState();
+}
 static void closeAllGames(){
     refresh();auto rows=targets;if(rows.empty()){status(L"没有可关闭的游戏窗口。");return;}
     S message=L"确认关闭列表中的全部 "+std::to_wstring(rows.size())+L" 个游戏窗口？包括未勾选和已隐藏窗口。\n鼠卫兵会自动确认这些窗口的“退出游戏 / 确定要离开吗？”提示。\n未保存进度可能丢失。\n\n";
@@ -633,6 +639,7 @@ static void launchOne(){
     }
     FILETIME born{},exit{},kernel{},user{};uint64_t birth=0;if(GetProcessTimes(pi.hProcess,&born,&exit,&kernel,&user))memcpy(&birth,&born,8);
     startupWindows.push_back({pi.dwProcessId,birth});CloseHandle(pi.hThread);CloseHandle(pi.hProcess);launchRemaining--;status(S(fillingStartup?L"周三更新后补齐 · ":L"")+L"已启动 "+std::to_wstring(launchTotal-launchRemaining)+L" / "+std::to_wstring(launchTotal)+L"，等待窗口就绪…");
+    if(slintHost)slintLaunchState();
     if(launchRemaining==0){KillTimer(mainWindow,1);SetTimer(mainWindow,3,1500,nullptr);}
 }
 static bool observeStartup(StartupWindow& row,const Target& t,ULONGLONG now){
@@ -646,7 +653,14 @@ static void startupTick(){
     if(startupWindows.empty()){KillTimer(mainWindow,6);return;}ULONGLONG now=GetTickCount64();
     StartupScan scan{now,{}};EnumWindows(scanStartup,(LPARAM)&scan);
     if(now>startupDeadline){S missing;for(auto& row:startupWindows)if(!scan.ready.count(row.pid)){if(!missing.empty())missing+=L"、";missing+=std::to_wstring(row.pid);}stopStartup();refresh();status(L"等待超时 · 未就绪 PID："+missing+L"；检查客户端后刷新并手动排列，已启动窗口继续运行。");return;}
-    if(launchRemaining||scan.ready.size()!=startupWindows.size()){status(S(fillingStartup?L"周三更新后补齐 · ":L"")+L"已启动 "+std::to_wstring(launchTotal-launchRemaining)+L"/"+std::to_wstring(launchTotal)+L" · 窗口就绪 "+std::to_wstring(scan.ready.size())+L"/"+std::to_wstring(launchTotal)+L" · 剩余 "+std::to_wstring((startupDeadline-now+999)/1000)+L" 秒（Esc 取消等待）");return;}
+    if(launchRemaining||scan.ready.size()!=startupWindows.size()){
+        S progress=S(fillingStartup?L"周三更新后补齐 · ":L"")+L"已启动 "+std::to_wstring(launchTotal-launchRemaining)
+            +L"/"+std::to_wstring(launchTotal)+L" · 窗口就绪 "+std::to_wstring(scan.ready.size())
+            +L"/"+std::to_wstring(launchTotal)+L" · 剩余 "+std::to_wstring((startupDeadline-now+999)/1000)+L" 秒（Esc 取消等待）";
+        // Keep the 250 ms readiness checks without repainting the same countdown.
+        if(progress!=text(statusWindow))status(progress);
+        return;
+    }
     for(auto& row:startupWindows){auto t=targetOf(row.hwnd);if(valid(t)&&t.pid==row.pid&&t.born==row.born)manualTargets.push_back(t);}
     if(fillingStartup){cfg.wednesdayFillDay=0;persist();}stopStartup();refresh();status(L"游戏窗口已就绪，正在应用尺寸并排列…");operate(Arrange);
 }
@@ -1211,7 +1225,7 @@ static bool selfTest(const S& dir,bool ciMode=false){
     startupWindows.push_back(startup);launchRemaining=1;stopStartup();check(startupWindows.empty()&&launchRemaining==0&&valid(readyTarget),"stop startup cancels readiness tracking and leaves launched window alive");
     SYSTEMTIME cancelDay{};GetLocalTime(&cancelDay);cfg.wednesdayFillDay=reminderDay(cancelDay);startupWindows.push_back(startup);launchRemaining=1;fillingStartup=true;SendMessageW(panel,WM_COMMAND,MAKEWPARAM(IDCANCEL,0),0);check(startupWindows.empty()&&launchRemaining==0&&valid(readyTarget)&&cfg.wednesdayFillDay==reminderDay(cancelDay),"Escape cancels startup without closing clients or consuming the pending fill");cfg.wednesdayFillDay=0;
     S previousFilter=value(Filter);set(Filter,L"__SWB_VOLUME_TEST_ONLY__");manualTargets={readyTarget};refresh();editRowVolume(0);SetWindowTextW(rowVolumeEditor,L"37");finishVolumeEdit();wchar_t rowLevel[32]{};ListView_GetItemText(listWindow,0,4,rowLevel,32);check(S(rowLevel)==L"37"&&rowVolumes[{readyTarget.pid,readyTarget.born}]==L"37","table volume editor stores a draft only for the identified process");editRowVolume(0);SetWindowTextW(rowVolumeEditor,L"12");finishVolumeEdit(true);ListView_GetItemText(listWindow,0,4,rowLevel,32);check(S(rowLevel)==L"37","Escape discards a table volume edit without changing its previous value");ListView_SetItemText(listWindow,0,4,(LPWSTR)L"101");applyRowVolume(0);check(text(statusWindow).find(L"0–100")!=S::npos,"table volume apply rejects a value outside zero to one hundred");finishVolumeEdit(true);targets[0].born++;applyRowVolume(0);check(text(statusWindow).find(L"身份已失效")!=S::npos,"table volume apply rejects a stale process identity");manualTargets.clear();rowVolumes.clear();set(Filter,previousFilter);refresh();
-    wchar_t self[MAX_PATH]{};GetModuleFileNameW(instance,self,MAX_PATH);S closeProbe=folderOf(self)+L"\\..\\..\\.build\\dpi-probe.exe",fixturePath=dir+L"\\close-fixture.txt";S command=L"\""+closeProbe+L"\" --close-fixture \""+fixturePath+L"\"";std::vector<wchar_t> args(command.begin(),command.end());args.push_back(0);STARTUPINFOW startupInfo{};startupInfo.cb=sizeof(startupInfo);PROCESS_INFORMATION child{};bool spawned=CreateProcessW(closeProbe.c_str(),args.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startupInfo,&child)!=0;HWND closeWindow=nullptr;
+    S fixturePath=dir+L"\\close-fixture.txt";S command=L"\""+probe+L"\" --close-fixture \""+fixturePath+L"\"";std::vector<wchar_t> args(command.begin(),command.end());args.push_back(0);STARTUPINFOW startupInfo{};startupInfo.cb=sizeof(startupInfo);PROCESS_INFORMATION child{};bool spawned=CreateProcessW(probe.c_str(),args.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startupInfo,&child)!=0;HWND closeWindow=nullptr;
     if(spawned){FixtureWindow fixture{child.dwProcessId};ULONGLONG end=GetTickCount64()+3000;while(!fixture.hwnd&&GetTickCount64()<end){EnumWindows(findFixtureWindow,(LPARAM)&fixture);if(!fixture.hwnd)Sleep(20);}closeWindow=fixture.hwnd;}
     Target closeTarget=targetOf(closeWindow);check(spawned&&closeWindow,"close fixture process starts with a game window");
     check(sendCloseRequests({closeTarget},false)==0&&WaitForSingleObject(child.hProcess,0)==WAIT_TIMEOUT,"normal close requires explicit confirmation");auto staleClose=closeTarget;staleClose.born++;check(sendCloseRequests({staleClose},true)==0&&WaitForSingleObject(child.hProcess,0)==WAIT_TIMEOUT,"normal close rejects stale process identity");
@@ -1229,7 +1243,7 @@ static bool selfTest(const S& dir,bool ciMode=false){
     HWND sized=CreateWindowExW(0,L"STATIC",L"Resize Arrange",WS_OVERLAPPEDWINDOW,0,0,320,200,nullptr,nullptr,instance,nullptr);Target sizedTarget=targetOf(sized);bool repeats=true;
     for(int i=0;i<10;i++){repeats=repeats&&beginArrangement({sizedTarget},monitor,640,360);for(int tick=0;tick<8&&!arrangement.rows.empty();tick++)arrangementTick();RECT c{};GetClientRect(sized,&c);repeats=repeats&&c.right==640&&c.bottom==360&&arrangement.rows.empty();}
     check(repeats,"ten size-and-arrange operations apply the configured size without progressive drift");DestroyWindow(sized);saved.clear();
-    updates::selfTest(dir,check);
+    updates::selfTest(dir,probe,check);
     audio::selfTest(check);
     // Filter out every real game. Only explicitly tracked synthetic children can be arranged.
     set(Filter,L"__SHUWEIBING_TEST_ONLY__");set(Path,dir+L"\\多开测试 带空格\\Launch.exe");set(Count,L"2");set(Delay,L"500");set(Width,L"640");manualTargets.clear();targets.clear();ULONGLONG started=GetTickCount64();beginLaunch(L"--startup-fixture \""+dir+L"\\one-click.txt\"");

@@ -119,6 +119,11 @@ fn read_host(output: impl std::io::Read, window: Weak<PreviewPanel>) {
                     let _ = window.upgrade_in_event_loop(move |panel| panel.set_boss_label(label));
                 }
             }
+            ["LAUNCH", label] => {
+                if let Some(label) = decode(label) {
+                    let _ = window.upgrade_in_event_loop(move |panel| panel.set_launch_label(label));
+                }
+            }
             ["STATUS", message] => {
                 if let Some(message) = decode(message) {
                     let _ = window.upgrade_in_event_loop(move |panel| {
