@@ -42,7 +42,7 @@ static bool parseRelease(const std::vector<unsigned char>& bytes,const S& curren
     yyjson_doc_free(doc);if(valid)output=std::move(candidate);return valid;
 }
 struct Internet {HINTERNET handle=nullptr;explicit Internet(HINTERNET h):handle(h){}~Internet(){if(handle)WinHttpCloseHandle(handle);}operator HINTERNET()const{return handle;}};
-static bool get(const S& url,size_t limit,std::vector<unsigned char>& data,S& error,S* finalUrl=nullptr,DWORD* statusOut=nullptr){
+static bool get(const S& url,size_t limit,std::vector<unsigned char>& data,S& error,S* finalUrl=nullptr,DWORD* statusOut=nullptr,HWND progress=nullptr){
     if(statusOut)*statusOut=0;
     URL_COMPONENTSW parts{};parts.dwStructSize=sizeof(parts);parts.dwHostNameLength=parts.dwUrlPathLength=parts.dwExtraInfoLength=(DWORD)-1;
     if(!WinHttpCrackUrl(url.c_str(),0,0,&parts)||parts.nScheme!=INTERNET_SCHEME_HTTPS){error=L"更新地址无效。";return false;}
@@ -59,10 +59,17 @@ static bool get(const S& url,size_t limit,std::vector<unsigned char>& data,S& er
     DWORD status=0,n=sizeof(status);bool queried=WinHttpQueryHeaders(request,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,WINHTTP_HEADER_NAME_BY_INDEX,&status,&n,WINHTTP_NO_HEADER_INDEX)!=0;if(statusOut)*statusOut=status;
     if(!queried||status!=200){error=L"GitHub 暂时不可用（"+std::to_wstring(status)+L"）。";return false;}
     if(finalUrl){DWORD count=0;WinHttpQueryOption(request,WINHTTP_OPTION_URL,nullptr,&count);if(!count||count>65536){error=L"无法读取最新发布地址。";return false;}std::vector<wchar_t> address(count/sizeof(wchar_t)+1,0);if(!WinHttpQueryOption(request,WINHTTP_OPTION_URL,address.data(),&count)){error=L"无法读取最新发布地址。";return false;}*finalUrl=address.data();return true;}
+    DWORD total=0,bytes=sizeof(total),last=0;
+    if(progress&&!WinHttpQueryHeaders(request,WINHTTP_QUERY_CONTENT_LENGTH|WINHTTP_QUERY_FLAG_NUMBER,
+        WINHTTP_HEADER_NAME_BY_INDEX,&total,&bytes,WINHTTP_NO_HEADER_INDEX))total=0;
     data.clear();ULONGLONG deadline=GetTickCount64()+60000;
     for(;;){DWORD available=0;if(GetTickCount64()>deadline||!WinHttpQueryDataAvailable(request,&available)){error=L"下载超时或连接中断。";return false;}if(!available)break;
         if(available>limit-data.size()){error=L"更新文件超过大小限制。";return false;}
         size_t offset=data.size();data.resize(offset+available);DWORD read=0;if(!WinHttpReadData(request,data.data()+offset,available,&read)||!read){error=L"下载连接中断。";return false;}data.resize(offset+read);
+        if(progress){
+            DWORD step=total?(DWORD)std::min<size_t>(100,data.size()*100/total):(DWORD)(data.size()/262144);
+            if(step>last){last=step;PostMessageW(progress,Progress,data.size(),total);}
+        }
     }return true;
 }
 static bool redirectedRelease(const S& url,const S& current,Release& output){
@@ -95,7 +102,7 @@ static bool readFile(const S& path,std::vector<unsigned char>& data){HANDLE f=Cr
 struct Request {HWND owner;bool manual,download;Release release;};
 static DWORD WINAPI work(void* context){auto request=(Request*)context;auto result=new Result;result->manual=request->manual;result->download=request->download;
     if(request->download){result->release=request->release;std::vector<unsigned char> sums,exe;
-        if(get(request->release.sumUrl,16384,sums,result->error)&&get(request->release.exeUrl,20*1024*1024,exe,result->error)){
+        if(get(request->release.sumUrl,16384,sums,result->error)&&get(request->release.exeUrl,20*1024*1024,exe,result->error,nullptr,nullptr,request->owner)){
             S expected=expectedHash(sums);if(expected.empty()||sha256(exe)!=expected)result->error=L"下载文件校验未通过，已取消更新。";
             else{wchar_t local[32768]{};DWORD n=GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);S base=n&&n<32768?S(local)+L"\\ShuWeiBing":S();if(base.empty())result->error=L"无法找到更新保存目录。";
                 else{CreateDirectoryW(base.c_str(),nullptr);S folder=base+L"\\updates";CreateDirectoryW(folder.c_str(),nullptr);folder+=L"\\"+request->release.version;CreateDirectoryW(folder.c_str(),nullptr);S file=folder+L"\\ShuWeiBing.exe";

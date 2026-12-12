@@ -1,15 +1,17 @@
-import { LineEdit, CheckBox, ComboBox, ScrollView } from "std-widgets.slint";
+import { Palette as Fluent, LineEdit, ComboBox, ScrollView } from "std-widgets.slint";
 import "fonts/MokGuard-Regular.ttf";
 import "fonts/MokGuard-Semibold.ttf";
 
 global Palette {
-    out property <color> ink: #183332;
-    out property <color> muted: #667a79;
-    out property <color> accent: #176962;
-    out property <color> tint: #e7f3ef;
-    out property <color> paper: #ffffff;
-    out property <color> border: #dbe6e3;
-    out property <color> danger: #a24052;
+    in property <bool> dark;
+    changed dark => { Fluent.color-scheme = dark ? ColorScheme.dark : ColorScheme.light; }
+    out property <color> ink: dark ? #e4f3ef : #183332;
+    out property <color> muted: dark ? #abc1bc : #667a79;
+    out property <color> accent: dark ? #80d9c3 : #176962;
+    out property <color> tint: dark ? #223f3b : #e7f3ef;
+    out property <color> paper: dark ? #1b2a2a : #ffffff;
+    out property <color> border: dark ? #38504d : #dbe6e3;
+    out property <color> danger: dark ? #ff9c99 : #a24052;
 }
 
 component Glyph inherits Text {
@@ -31,6 +33,51 @@ component Field inherits LineEdit {
     height: 34px;
 }
 
+component CheckBox inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    callback toggled;
+    function toggle() {
+        root.checked = !root.checked;
+        root.toggled();
+    }
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked <=> root.checked;
+    accessible-action-default => { root.toggle(); }
+    forward-focus: keys;
+    property <bool> by-mouse;
+    HorizontalLayout {
+        spacing: 7px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px; height: 18px; border-radius: 5px;
+                border-width: 1px;
+                border-color: keys.has-focus && !root.by-mouse ? Palette.ink : root.checked || hit.has-hover ? Palette.accent : Palette.muted;
+                background: root.checked ? Palette.accent : hit.has-hover ? Palette.tint : transparent;
+                if root.checked : Glyph {
+                    text: "\u{e73e}"; font-size: 12px; color: Palette.paper;
+                    min-height: 18px;
+                }
+            }
+        }
+        if root.text != "" : FieldLabel { text: root.text; }
+    }
+    hit := TouchArea {
+        clicked => { root.by-mouse = true; keys.focus(); root.toggle(); }
+    }
+    keys := FocusScope {
+        width: 0px;
+        focus-changed-event => { if !self.has-focus { root.by-mouse = false; } }
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return { root.toggle(); return accept; }
+            return reject;
+        }
+    }
+}
+
 component Action inherits Rectangle {
     in property <string> label;
     in property <string> icon;
@@ -45,10 +92,9 @@ component Action inherits Rectangle {
     border-radius: 8px;
     border-width: 1px;
     border-color: (focus.has-focus && !root.mouse-focused) || outlined ? Palette.accent : primary || destructive || quiet ? transparent : Palette.border;
-    background: primary ? (touch.pressed ? #114e49 : touch.has-hover ? #207a70 : Palette.accent)
-        : destructive ? (touch.pressed ? #f8d9d6 : touch.has-hover ? #fcebea : transparent)
-        : touch.pressed ? #d8ede6 : touch.has-hover ? Palette.tint : quiet ? transparent : Palette.paper;
-    animate background { duration: 110ms; }
+    background: primary ? (touch.pressed ? #114e49 : touch.has-hover ? #207a70 : #176962)
+        : destructive ? (touch.pressed ? (Palette.dark ? #642c35 : #f8d9d6) : touch.has-hover ? (Palette.dark ? #4c2d33 : #fcebea) : transparent)
+        : touch.pressed ? (Palette.dark ? #30544d : #d8ede6) : touch.has-hover ? Palette.tint : quiet ? transparent : Palette.paper;
     forward-focus: focus;
     accessible-role: button;
     accessible-label: label;
@@ -132,17 +178,19 @@ component ClientRow inherits HorizontalLayout {
     in property <string> size;
     in property <string> initial-volume;
     in property <string> state;
-    in property <bool> selected;
+    in-out property <bool> selected;
+    callback more();
     callback apply(string);
     callback select(bool);
     height: 36px;
     spacing: 8px;
-    CheckBox { width: 24px; checked: root.selected; toggled => { root.select(self.checked); } }
+    CheckBox { width: 24px; checked <=> root.selected; toggled => { root.select(self.checked); } }
     FieldLabel { text: root.name; font-family: "Microsoft YaHei UI"; horizontal-stretch: 1; overflow: elide; }
-    FieldLabel { text: root.state; width: 65px; color: Palette.muted; }
+    FieldLabel { text: root.state; width: 58px; color: Palette.muted; }
     FieldLabel { text: root.size; width: 100px; color: Palette.muted; }
     volume := Field { width: 67px; text: root.initial-volume; input-type: number; accepted => { root.apply(self.text); } }
-    Action { width: 72px; label: "应用"; clicked => { root.apply(volume.text); } }
+    Action { width: 64px; label: "应用"; clicked => { root.apply(volume.text); } }
+    Action { width: 64px; quiet: true; label: "更多"; clicked => { root.more(); } }
 }
 
 export struct Client { key: string, title: string, state: string, size: string, volume: string, selected: bool }
@@ -151,9 +199,14 @@ export component PreviewPanel inherits Window {
     title: "鼠卫兵";
     default-font-family: "Mok Guard UI";
     default-font-size: 14px;
-    background: #f2f6f5;
-    width: 640px;
-    height: root.expanded ? 628px : 438px;
+    background: Palette.dark ? #101d1e : #f2f6f5;
+    in property <bool> night;
+    init => { Fluent.color-scheme = ColorScheme.light; }
+    changed night => { Palette.dark = night; }
+    in-out property <bool> mini;
+    always-on-top: mini;
+    width: mini ? 400px : 640px;
+    height: mini ? 90px : root.expanded ? 628px : 438px;
     icon: @image-url("mouse-guardian-256.png");
     in-out property <bool> expanded: false;
     in-out property <string> status: "正在连接窗口管理…";
@@ -171,7 +224,14 @@ export component PreviewPanel inherits Window {
     in property <bool> administrator;
     in-out property <bool> game-ready;
     in property <string> boss-label: "老板键";
+    in-out property <bool> fill;
+    in property <string> profile: "方案";
     in property <string> launch-label;
+    function step-count(delta: int) {
+        root.count = "" + clamp(root.count.to-float() + delta, 1, 20);
+    }
+    in property <int> tone;
+    private property <color> feedback: tone == 2 ? Palette.danger : tone == 1 ? (Palette.dark ? #ffd783 : #92590a) : tone == 3 ? Palette.accent : Palette.ink;
     callback command(string);
     callback expand(bool);
     callback sync-size(bool);
@@ -185,7 +245,23 @@ export component PreviewPanel inherits Window {
             if event.text == Key.Escape { root.command("cancel"); return accept; }
             return reject;
         }
-    VerticalLayout {
+    if root.mini : VerticalLayout {
+        padding: 9px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 6px;
+            Action { width: 92px; label: "下一个"; icon: "\u{e893}"; primary: true; clicked => { root.command("next"); } }
+            Action { width: 72px; label: "静音"; icon: "\u{e74f}"; clicked => { root.command("mute"); } }
+            Action { width: 64px; label: "隐藏"; clicked => { root.command("hide"); } }
+            Action { width: 64px; label: "显示"; clicked => { root.command("show"); } }
+            Action { width: 64px; label: "展开"; quiet: true; clicked => { root.mini = false; } }
+        }
+        FieldLabel {
+            text: root.clients.length + " 个客户端  ·  " + root.status;
+            font-size: 12px; color: root.feedback; font-family: "Microsoft YaHei UI"; overflow: elide;
+        }
+    }
+    if !root.mini : VerticalLayout {
         width: parent.width;
         height: parent.height;
         padding: 14px;
@@ -196,10 +272,15 @@ export component PreviewPanel inherits Window {
             Image { source: @image-url("mouse-guardian-48.png"); width: 40px; image-fit: contain; }
             Image {
                 source: @image-url("wordmark.svg");
+                colorize: Palette.dark ? #acf0db : transparent;
                 width: 102px;
                 image-fit: contain;
                 accessible-role: text;
                 accessible-label: "鼠卫兵";
+            }
+            VerticalLayout {
+                alignment: center;
+                Action { width: 104px; quiet: true; label: root.profile; icon: "\u{e70d}"; clicked => { root.command("profiles"); } }
             }
             Rectangle { horizontal-stretch: 1; }
             VerticalLayout {
@@ -230,7 +311,15 @@ export component PreviewPanel inherits Window {
                         alignment: center;
                         SectionTitle { icon: "\u{e7fc}"; label: "游戏启动"; }
                     }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 9px; height: 9px; border-radius: 5px;
+                            background: root.game-ready ? #26a45e : #a3afad;
+                        }
+                    }
                     Field {
+                        placeholder-text: "选择 Launch.exe 或 bin/onmyoji.exe";
                         text <=> root.game-path;
                         font-family: "Microsoft YaHei UI";
                         horizontal-stretch: 1;
@@ -242,30 +331,34 @@ export component PreviewPanel inherits Window {
                 HorizontalLayout {
                     spacing: 8px;
                     FieldLabel { text: "数量"; }
-                    Field { width: 52px; text <=> root.count; input-type: number; }
+                    TouchArea {
+                        width: 52px; height: 34px;
+                        scroll-event(e) => {
+                            if e.delta-y != 0px { root.step-count(e.delta-y > 0px ? 1 : -1); return accept; }
+                            return reject;
+                        }
+                        FocusScope {
+                            key-pressed(e) => {
+                                if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                                    root.step-count(e.text == Key.UpArrow ? 1 : -1); return accept;
+                                }
+                                return reject;
+                            }
+                            Field { width: 52px; text <=> root.count; input-type: number; }
+                        }
+                    }
                     FieldLabel { text: "间隔"; color: Palette.muted; }
                     Field { width: 68px; text <=> root.delay; input-type: number; }
                     FieldLabel { text: "ms"; color: Palette.muted; }
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 9px; height: 9px; border-radius: 5px;
-                            background: root.game-ready ? #26a45e : #a3afad;
-                        }
-                    }
-                    FieldLabel {
-                        text: root.game-ready ? "路径已就绪" : root.game-path == "" ? "请设置路径" : "请检查路径";
-                        color: root.game-ready ? Palette.accent : Palette.muted;
-                        font-size: 12px;
-                    }
+                    CheckBox { width: 86px; text: "补齐数量"; checked <=> root.fill; toggled => { root.command(self.checked ? "fill" : "append"); } }
                     Rectangle { horizontal-stretch: 1; }
                     Action { width: 96px; label: "批量关闭"; icon: "\u{e8bb}"; destructive: true; clicked => { root.command("close"); } }
                     if root.launch-label == "" : Action {
-                        width: 142px; label: "启动 / 多开"; icon: "\u{e768}"; primary: true;
+                        width: 134px; label: root.fill ? "补齐至 " + root.count + " 个" : "启动 / 多开"; icon: "\u{e768}"; primary: true;
                         clicked => { root.command("launch"); }
                     }
                     if root.launch-label != "" : Rectangle {
-                        width: 142px; height: 36px; border-radius: 8px; background: Palette.tint;
+                        width: 134px; height: 36px; border-radius: 8px; background: Palette.tint;
                         FieldLabel {
                             text: root.launch-label; color: Palette.accent;
                             horizontal-alignment: center; accessible-role: text;
@@ -305,7 +398,7 @@ export component PreviewPanel inherits Window {
                     Field { width: 96px; height: 38px; text <=> root.client-width; input-type: number; edited => { root.sync-size(true); } }
                     FieldLabel { text: "高"; width: 25px; horizontal-alignment: center; }
                     Field { width: 96px; height: 38px; text <=> root.client-height; input-type: number; edited => { root.sync-size(false); } }
-                    CheckBox { text: "锁定 16:9"; checked <=> root.locked; toggled => { root.sync-size(true); } }
+                    CheckBox { width: 104px; text: "锁定 16:9"; checked <=> root.locked; toggled => { root.sync-size(true); } }
                     Rectangle { horizontal-stretch: 1; }
                     Action { width: 122px; height: 38px; label: "应用尺寸"; icon: "\u{e740}"; clicked => { root.command("resize"); } }
                 }
@@ -313,7 +406,8 @@ export component PreviewPanel inherits Window {
                     spacing: 8px;
                     FieldLabel { text: "屏幕"; width: 30px; }
                     ComboBox { height: 34px; model: root.monitors; current-index <=> root.monitor-index; horizontal-stretch: 1; }
-                    Action { width: 245px; label: "自动排列"; icon: "\u{e80a}"; outlined: true; clicked => { root.command("arrange"); } }
+                    Action { width: 112px; label: "智能适配"; icon: "\u{e9a6}"; clicked => { root.command("fit"); } }
+                    Action { width: 125px; label: "自动排列"; icon: "\u{e80a}"; outlined: true; clicked => { root.command("arrange"); } }
                 }
                 HorizontalLayout {
                     spacing: 8px;
@@ -347,10 +441,10 @@ export component PreviewPanel inherits Window {
                     spacing: 8px;
                     Rectangle { width: 24px; }
                     FieldLabel { text: "窗口名称"; font-size: 12px; color: Palette.muted; horizontal-stretch: 1; }
-                    FieldLabel { text: "状态"; width: 65px; font-size: 12px; color: Palette.muted; }
+                    FieldLabel { text: "状态"; width: 58px; font-size: 12px; color: Palette.muted; }
                     FieldLabel { text: "尺寸"; width: 100px; font-size: 12px; color: Palette.muted; }
                     FieldLabel { text: "音量 %"; width: 67px; font-size: 12px; color: Palette.muted; }
-                    FieldLabel { text: "操作"; width: 72px; font-size: 12px; color: Palette.muted; }
+                    FieldLabel { text: "操作"; width: 136px; font-size: 12px; color: Palette.muted; }
                 }
                 Rectangle { height: 1px; background: Palette.border; }
                 if root.clients.length == 0 : FieldLabel {
@@ -365,6 +459,7 @@ export component PreviewPanel inherits Window {
                         for item in root.clients : ClientRow {
                             name: item.title; size: item.size; state: item.state;
                             initial-volume: item.volume; selected: item.selected;
+                            more => { root.command("row\u{0009}" + item.key); }
                             apply(level) => { root.apply-volume(item.key, level); }
                             select(checked) => { root.select-client(item.key, checked); }
                         }
@@ -376,13 +471,17 @@ export component PreviewPanel inherits Window {
         Rectangle {
             height: 42px;
             border-radius: 8px;
-            background: Palette.tint;
+            background: root.tone == 2 ? (Palette.dark ? #47292f : #fcebec) : root.tone == 1 ? (Palette.dark ? #453920 : #fff3db) : Palette.tint;
             HorizontalLayout {
                 padding-left: 12px;
                 padding-right: 12px;
                 spacing: 10px;
-                Glyph { width: 18px; text: "\u{e946}"; }
-                FieldLabel { text: root.status; font-family: "Microsoft YaHei UI"; font-size: 12px; color: Palette.ink; horizontal-stretch: 1; wrap: word-wrap; overflow: elide; }
+                Glyph { width: 18px; color: root.feedback; text: root.tone == 2 ? "\u{ea39}" : root.tone == 1 ? "\u{e7ba}" : root.tone == 3 ? "\u{e73e}" : "\u{e946}"; }
+                FieldLabel { text: root.status; font-family: "Microsoft YaHei UI"; font-size: 12px; color: root.feedback; horizontal-stretch: 1; wrap: word-wrap; overflow: elide; }
+                if root.launch-label == "" : VerticalLayout {
+                    alignment: center;
+                    Action { width: 84px; height: 30px; label: "工具"; icon: "\u{e713}"; quiet: true; clicked => { root.command("tools"); } }
+                }
                 if root.launch-label != "" : VerticalLayout {
                     alignment: center;
                     Action {

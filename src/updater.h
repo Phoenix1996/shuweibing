@@ -3,7 +3,7 @@
 #include <string>
 #include <functional>
 namespace updates {
-constexpr UINT Message=WM_APP+8;
+constexpr UINT Message=WM_APP+8, Progress=WM_APP+9;
 struct Release {std::wstring version,body,exeUrl,sumUrl;};
 struct Result {Release release;std::wstring error,file;bool manual=false,download=false;};
 std::wstring currentVersion();

@@ -172,7 +172,7 @@ static void slintRows(){
         ListView_GetItemText(listWindow,i,2,state,32);
         ListView_GetItemText(listWindow,i,3,size,64);
         ListView_GetItemText(listWindow,i,4,volume,32);
-        slintWrite("ROW\t"+slintId(targets[i])+"\t"+slintEncode(targets[i].title)+"\t"+
+        slintWrite("ROW\t"+slintId(targets[i])+"\t"+slintEncode(rowTitle(i))+"\t"+
             slintEncode(state)+"\t"+slintEncode(size)+"\t"+slintEncode(volume)+"\t"+
             (ListView_GetCheckState(listWindow,i)?"1":"0"));
     }
@@ -200,6 +200,8 @@ static void slintSettings(){
     for(auto& monitor:monitors)line+="\t"+slintEncode(monitor.name);
     slintWrite(line);
     slintReportPath(value(Path));
+    slintWrite(std::string("MODE\t")+(cfg.fill?"1":"0")+"\t"+slintEncode(cfg.profileName.empty()?L"方案":cfg.profileName));
+    syncTheme();
     slintBossState();
     slintLaunchState();
 }
@@ -267,6 +269,20 @@ static void slintCommand(){
     if(action=="path-check"&&parts.size()==2){
         S path;if(slintDecode(parts[1],path))slintReportPath(path);return;
     }
+    if(action=="tools"){toolsMenu();return;}
+    if(action=="next"){cycleClient();return;}
+    if(action=="profiles"){profileMenu();return;}
+    if(action=="fill"||action=="append"){
+        cfg.fill=action=="fill";persist();slintSettings();
+        status(cfg.fill?L"补齐模式 · 只启动缺少的数量。":L"追加模式 · 每次启动指定数量。");return;
+    }
+    if(action=="fit"){fitWindows();return;}
+    if(action=="row"&&parts.size()==2){
+        for(int i=0;i<(int)targets.size();i++)if(slintId(targets[i])==parts[1]&&valid(targets[i])){
+            rowMenu(targets[i],i);return;
+        }
+        status(L"窗口身份已改变，请刷新。");refresh();return;
+    }
     if(action=="boss-settings"){
         INT_PTR result=DialogBoxParamW(instance,MAKEINTRESOURCEW(IDD_BOSS_SETTINGS),dialogOwner(),slintBossDialog,0);
         if(result==IDOK)slintBossState();
@@ -282,6 +298,9 @@ static void slintCommand(){
         int ids[]={Path,Count,Delay,Width,Height,Opacity,Filter};
         for(int i=0;i<7;i++)set(ids[i],fields[i]);
         sizingFields=false;
+        if(pendingQuick){
+            KillTimer(mainWindow,12);PostMessageW(mainWindow,QuickReady,pendingQuick,0);pendingQuick=0;
+        }
         if(number(monitor,0,32767,index)&&index<(int)monitors.size())SendMessageW(controls[Screen],CB_SETCURSEL,index,0);
         return;
     }

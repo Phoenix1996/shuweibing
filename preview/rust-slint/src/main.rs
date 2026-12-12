@@ -119,6 +119,26 @@ fn read_host(output: impl std::io::Read, window: Weak<PreviewPanel>) {
                     let _ = window.upgrade_in_event_loop(move |panel| panel.set_boss_label(label));
                 }
             }
+            ["SYNC"] => {
+                let _ = window.upgrade_in_event_loop(|panel| panel.invoke_save_on_park());
+            }
+            ["THEME", night] => {
+                let dark = *night == "1";
+                let _ = window.upgrade_in_event_loop(move |panel| panel.set_night(dark));
+            }
+            ["MINI", state] => {
+                let mini = *state == "1";
+                let _ = window.upgrade_in_event_loop(move |panel| panel.set_mini(mini));
+            }
+            ["MODE", fill, name] => {
+                let fill = *fill == "1";
+                if let Some(name) = decode(name) {
+                    let _ = window.upgrade_in_event_loop(move |panel| {
+                        panel.set_fill(fill);
+                        panel.set_profile(name);
+                    });
+                }
+            }
             ["LAUNCH", label] => {
                 if let Some(label) = decode(label) {
                     let _ = window.upgrade_in_event_loop(move |panel| panel.set_launch_label(label));
@@ -127,6 +147,10 @@ fn read_host(output: impl std::io::Read, window: Weak<PreviewPanel>) {
             ["STATUS", message] => {
                 if let Some(message) = decode(message) {
                     let _ = window.upgrade_in_event_loop(move |panel| {
+                        let has = |terms: &[&str]| terms.iter().any(|term| message.contains(*term));
+                        panel.set_tone(if has(&["失败","无法","错误","超时","不足","未通过"]) { 2 }
+                            else if has(&["请","未找到","取消","未选","部分","没有","已关闭或"]) { 1 }
+                            else if has(&["完成","成功","就绪","已"]) { 3 } else { 0 });
                         panel.set_status(message);
                     });
                 }
@@ -213,8 +237,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let pipe = input.clone();
     panel.on_command(move |command| {
         if let Some(panel) = window.upgrade() {
-            if let Some(pid) = host_pid.filter(|_| matches!(command.as_str(),
-                "admin" | "help" | "browse" | "scan" | "launch" | "close" | "boss-settings")) {
+            if let Some(pid) = host_pid.filter(|_| command.starts_with("row\t") || matches!(command.as_str(),
+                "tools" | "next" | "profiles" | "admin" | "help" | "browse" | "scan" | "launch" | "close" | "boss-settings")) {
                 // The visible panel received the click. Its core owns the native dialogs.
                 unsafe { AllowSetForegroundWindow(pid) };
             }

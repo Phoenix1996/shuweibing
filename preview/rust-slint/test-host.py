@@ -68,6 +68,10 @@ def run(host, probe, scratch):
         try:
             config = expect(lambda m: m[0] == "SETTINGS", "settings")
             expect(lambda m: m == ["LAUNCH", ""], "idle launch state")
+            send("fill")
+            expect(lambda m: m[0:2] == ["MODE", "1"], "persistent fill mode")
+            send("append")
+            expect(lambda m: m[0:2] == ["MODE", "0"], "append mode")
             send("path-check", encode(str(image)))
             expect(lambda m: m == ["PATH", encode(str(image)), "1"], "valid launch path")
             launcher = folder / "Launch.exe"
@@ -79,6 +83,16 @@ def run(host, probe, scratch):
             row = expect(lambda m: m[0] == "ROW", "synthetic client")
             key = row[1]
             assert "多开测试窗口" in decode(row[2])
+            assert decode(row[2]).startswith("1 · ")
+            another = subprocess.Popen([str(image), "--startup-fixture", str(folder / "second.txt")], env=environment)
+            try:
+                expect(lambda m: m[0] == "ROW" and m[1] != key, "automatic client detection")
+            finally:
+                if another.poll() is None:
+                    another.terminate()
+                another.wait(timeout=5)
+            expect(lambda m: m[0] == "ROWS", "automatic client removal")
+            expect(lambda m: m[0] == "END", "automatic list update complete")
             send("select", key, "0")
             send("refresh")
             expect(lambda m: m[0] == "ROW" and m[1] == key and m[6] == "0", "selection")

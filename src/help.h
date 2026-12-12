@@ -18,9 +18,9 @@ inline constexpr Topic topics[]={
     {L"尺寸与排列",{{ui::Window,L"设定客户端尺寸",L"默认锁定 16:9。取消勾选后可分别填写宽、高。"},
                   {ui::Arrange,L"自动排列",L"选好屏幕后点击「自动排列」。窗口从右上向下排，排满向左。"},
                   {ui::Monitor,L"尺寸没有生效",L"切换游戏到窗口模式，或尝试较小的宽高。"}}},
-    {L"窗口与老板键",{{ui::Window,L"选择要操作的窗口",L"展开「窗口选择 / 高级设置」，在表格中勾选目标。"},
+    {L"窗口与老板键",{{ui::Window,L"选择要操作的窗口",L"展开「窗口选择 / 高级设置」，在表格中勾选目标，点「更多」单独操作。"},
                     {ui::Hide,L"一键隐藏和恢复",L"默认 Ctrl + Alt + H。再按一次恢复同一批窗口。快捷键可在设置中修改。"},
-                    {ui::Info,L"批量关闭",L"确认后正常退出所选客户端。请先保存游戏进度。"}}},
+                    {ui::Info,L"批量关闭",L"确认后正常退出列表中所有客户端，包含未勾选项。请先保存游戏进度。"}}},
     {L"声音",{{ui::Sound,L"逐个调整音量",L"点对应行的「音量 %」，填写 0–100，再点同一行「应用」。"},
               {ui::Window,L"快速静音",L"勾选目标窗口，再点主面板「静音 / 取消静音」。"},
               {ui::Info,L"无法读取独立音量",L"先让游戏播放声音，再点刷新。共享会话可在游戏内调节。"}}},
@@ -45,11 +45,22 @@ inline void refresh(HWND w,View& view){
     for(int i=0;i<3;i++)cards[i]=topic.cards[i];
     if(!view.about.empty()){
         if(view.selected==0)cards[2].detail=L"如果游戏以管理员身份运行，点击主面板右上角的「管理员启动」。";
+        if(view.selected==1){
+            cards[0].title=L"追加或补齐";
+            cards[0].detail=L"勾选「补齐数量」只开缺少的客户端。点顶部「方案」保存或切换常用设置。";
+        }
+        if(view.selected==2){
+            cards[1].detail=L"「自动排列」按设定尺寸排放。「智能适配」按当前屏幕和勾选数量计算合适尺寸。";
+            cards[2].title=L"记住布局与分屏";
+            cards[2].detail=L"在「方案」中记住布局。也可在表格「更多」中按编号分配屏幕，自动排列时生效。";
+        }
         if(view.selected==3){
             cards[0].detail=L"点击「窗口管理」右侧的「高级设置」，在表格中勾选目标。";
             cards[1].detail=L"默认 Ctrl + Alt + H。再按一次恢复同一批窗口。点击主面板上的「老板键」可更改或停用。";
         }
         if(view.selected==5){
+            cards[0].title=L"工具与托盘";
+            cards[0].detail=L"「工具」可切换迷你面板、主题并设快捷键。「后台」收进托盘，右键可直接操作。";
             cards[1].title=L"软件更新";
             cards[1].detail=view.updates?L"可在下方检查更新或设置启动时自动检查。下载前会询问。":L"请从项目主页下载最新版本。";
             cards[2].detail=view.about.c_str();
