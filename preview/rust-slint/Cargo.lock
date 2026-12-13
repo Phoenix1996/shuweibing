@@ -4119,6 +4119,7 @@ dependencies = [
  "num-traits",
  "once_cell",
  "pin-weak",
+ "raw-window-handle",
  "slint-macros",
  "unicode-segmentation",
  "vtable",
@@ -4372,8 +4373,9 @@ dependencies = [
 
 [[package]]
 name = "swb-slint-rust"
-version = "0.5.0"
+version = "0.8.0"
 dependencies = [
+ "raw-window-handle",
  "slint",
  "slint-build",
 ]

@@ -118,11 +118,28 @@ bool check(HWND owner,bool manual){return start(new Request{owner,manual,false,{
 bool download(HWND owner,const Release& release){return start(new Request{owner,true,true,release});}
 static bool replaceFile(const S& source,const S& target){
     DWORD attributes=GetFileAttributesW(target.c_str());if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
+    if(GetFileAttributesW(source.c_str())==INVALID_FILE_ATTRIBUTES)return false;
     if(!CopyFileW(target.c_str(),(target+L".backup").c_str(),FALSE))return false;
     S temp=target+L".new";if(!CopyFileW(source.c_str(),temp.c_str(),FALSE))return false;
     if(!MoveFileExW(temp.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){DeleteFileW(temp.c_str());return false;}return true;
 }
-static void reopen(const S& path){S cmd=quote(path)+L" --skip-update-check";STARTUPINFOW startup{sizeof(startup)};PROCESS_INFORMATION process{};if(CreateProcessW(path.c_str(),cmd.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&process)){CloseHandle(process.hThread);CloseHandle(process.hProcess);}}
+static bool reopen(const S& path){
+    S cmd=quote(path)+L" --skip-update-check";
+    STARTUPINFOW startup{sizeof(startup)};PROCESS_INFORMATION process{};
+    if(!CreateProcessW(path.c_str(),cmd.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&process))return false;
+    CloseHandle(process.hThread);
+    DWORD code=0;
+    bool failed=WaitForSingleObject(process.hProcess,4000)==WAIT_OBJECT_0&&GetExitCodeProcess(process.hProcess,&code)&&code!=0;
+    CloseHandle(process.hProcess);return !failed;
+}
+static bool restoreUpdate(const S& target,const S& expected){
+    std::vector<unsigned char> bytes;
+    S saved=target+L".backup",temp=target+L".restore";
+    if(expected.empty()||!CopyFileW(saved.c_str(),temp.c_str(),TRUE))return false;
+    if(readFile(temp,bytes)&&sha256(bytes)==expected&&
+       MoveFileExW(temp.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))return true;
+    DeleteFileW(temp.c_str());return false;
+}
 static bool helper(const S& file,const S& target,DWORD pid,bool noRestart,S& error,HANDLE* kept=nullptr){
     S eventName=L"Local\\ShuWeiBing.Update."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetTickCount64());HANDLE ready=CreateEventW(nullptr,TRUE,FALSE,eventName.c_str());if(!ready){error=L"无法建立更新交接。";return false;}
     S cmd=quote(file)+L" --apply-update "+std::to_wstring(pid)+L" "+quote(target)+L" "+quote(eventName)+(noRestart?L" --no-restart":L"");STARTUPINFOW startup{sizeof(startup)};PROCESS_INFORMATION process{};
@@ -147,8 +164,20 @@ int applyMode(int argc,wchar_t** argv){
     wchar_t path[32768]{};DWORD size=32768;bool valid=QueryFullProcessImageNameW(parent,0,path,&size)&&samePath(target,fullPath(S(path,size)))&&!samePath(target,fullPath(self));
     HANDLE ready=valid?OpenEventW(EVENT_MODIFY_STATE,FALSE,argv[4]):nullptr;if(!ready){CloseHandle(parent);return 1;}
     bool noRestart=argc>5&&S(argv[5])==L"--no-restart";SetEvent(ready);CloseHandle(ready);DWORD done=WaitForSingleObject(parent,30000);CloseHandle(parent);if(done!=WAIT_OBJECT_0)return 1;
+    S original;
+    if(!noRestart){
+        std::vector<unsigned char> old;
+        if(!readFile(target,old)){reopen(target);return 1;}
+        original=sha256(old);
+    }
     bool ok=replaceFile(self,target);if(!ok&&!noRestart)MessageBoxW(nullptr,L"无法替换原程序，已保留原文件。请检查安装目录权限，或从 GitHub 下载后手动更新。",L"鼠卫兵 · 更新失败",MB_OK|MB_ICONWARNING);
-    if(!noRestart)reopen(target);return ok?0:1;
+    if(!noRestart&&!reopen(target)&&ok){
+        bool reverted=restoreUpdate(target,original);
+        if(reverted)reopen(target);
+        MessageBoxW(nullptr,reverted?L"新版未能启动，已还原原程序。":L"新版未能启动，请检查原程序备份。",
+            L"鼠卫兵 · 更新失败",MB_OK|MB_ICONWARNING);return 1;
+    }
+    return ok?0:1;
 }
 void selfTest(const S& dir,const S& probe,const std::function<void(bool,const char*)>& check){
     std::array<int,3> a{},b{};check(version(L"0.3.10",a)&&version(L"0.3.9",b)&&a>b&&!version(L"0.3.3evil",b),"update versions compare numerically and reject suffix injection");
@@ -168,6 +197,8 @@ void selfTest(const S& dir,const S& probe,const std::function<void(bool,const ch
     S fixture=dir+L"\\更新 测试";CreateDirectoryW(fixture.c_str(),nullptr);S old=fixture+L"\\old.exe",source=fixture+L"\\new.exe";writeFile(old,json("old"));writeFile(source,json("new"));std::vector<unsigned char> bytes,backup;
     bool replaced=replaceFile(source,old)&&readFile(old,bytes)&&readFile(old+L".backup",backup);check(replaced&&bytes==json("new")&&backup==json("old"),"update replacement preserves prior binary as a backup");
     check(!replaceFile(fixture+L"\\missing",old)&&readFile(old,bytes)&&bytes==json("new"),"failed update copy leaves the current binary intact");
+    check(!restoreUpdate(old,sha256(json("other")))&&restoreUpdate(old,sha256(json("old")))&&readFile(old,bytes)&&bytes==json("old"),
+        "rollback accepts only a backup matching the previous executable digest");
     // End-to-end helper waits on and replaces only a dedicated synthetic parent.
     S parentFile=fixture+L"\\parent.exe",helperFile=fixture+L"\\helper.exe",record=fixture+L"\\parent.txt";
     bool staged=CopyFileW(probe.c_str(),parentFile.c_str(),FALSE)&&CopyFileW(ownPath().c_str(),helperFile.c_str(),FALSE);DeleteFileW(record.c_str());S command=quote(parentFile)+L" --hold "+quote(record);STARTUPINFOW startup{sizeof(startup)};PROCESS_INFORMATION parent{};HANDLE applying=nullptr;S error;bool integrated=false;

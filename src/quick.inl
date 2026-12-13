@@ -2,13 +2,13 @@
 static const wchar_t* quickNames[]={L"自动排列",L"静音 / 取消静音",L"切换下一个窗口"};
 static int quickIds[3]{};
 static void slintWrite(std::string);
-static bool systemDark(){
-    DWORD light=1,n=sizeof(light);
-    return RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-        L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&n)==ERROR_SUCCESS&&!light;
-}
 static void syncTheme(){
-    slintWrite(cfg.theme==2||(!cfg.theme&&systemDark())?"THEME\t1":"THEME\t0");
+    dialogTheme::select(cfg.theme,systemDark());
+    if(help::window){
+        dialogTheme::frame(help::window);
+        RedrawWindow(help::window,nullptr,nullptr,RDW_ERASE|RDW_INVALIDATE|RDW_ALLCHILDREN);
+    }
+    slintWrite(cfg.theme==3?"THEME\t3":cfg.theme==2||(!cfg.theme&&systemDark())?"THEME\t1":"THEME\t0");
 }
 static void cycleClient(){
     static Target last;
@@ -56,6 +56,7 @@ static void registerShortcuts(){
 }
 static INT_PTR CALLBACK quickProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_INITDIALOG){
+        dialogTheme::style(w);
         bossDialog=w;SetWindowLongPtrW(w,DWLP_USER,lp);
         SetWindowTextW(w,(S(quickNames[lp])+L" · 快捷键").c_str());
         auto c=cfg.shortcuts[lp];
@@ -73,22 +74,59 @@ static INT_PTR CALLBACK quickProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     if(message.empty())EndDialog(w,IDOK);else SetDlgItemTextW(w,IDC_BOSS_MESSAGE,message.c_str());
     return TRUE;
 }
-static void toolsMenu(){
-    persist();
-    HMENU menu=CreatePopupMenu();
-    AppendMenuW(menu,MF_STRING,1,L"迷你悬浮面板");
-    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
-    const wchar_t* modes[]={L"跟随系统",L"浅色模式",L"深色模式"};
-    for(int i=0;i<3;i++)AppendMenuW(menu,MF_STRING|(cfg.theme==i?MF_CHECKED:0),10+i,modes[i]);
-    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
-    for(int i=0;i<3;i++){
-        int c=cfg.shortcuts[i];
-        S label=S(quickNames[i])+L"\t"+(quickIds[i]?hotkeyName(LOBYTE(c),HIBYTE(c)):L"设置快捷键…");
-        AppendMenuW(menu,MF_STRING,20+i,label.c_str());
+static void optionState(){
+    auto state=[](int x){return x?L"开":L"关";};
+    slintWrite("PREFS\t"+std::to_string(cfg.theme)+"\t"+std::to_string(cfg.smart+cfg.alerts*2+cfg.snap*4));
+    slintEvent("OPTIONS",S(L"智能静音 ")+state(cfg.smart)+L"     ·     退出提醒 "+state(cfg.alerts)+L"     ·     吸附 "+state(cfg.snap)+
+        L"     ·     靠边收起 "+state(cfg.edge)+L"     ·     悬浮不透明度 "+std::to_wstring(cfg.miniAlpha)+L"%");
+}
+static void transferConfig(int id){
+    Settings next;
+    if(id!=42){
+        wchar_t file[MAX_PATH]=L"鼠卫兵配置.swb";
+        OPENFILENAMEW of{sizeof(of)};of.hwndOwner=dialogOwner();of.lpstrFile=file;of.nMaxFile=MAX_PATH;
+        of.lpstrDefExt=L"swb";of.lpstrFilter=L"鼠卫兵当前设置\0*.swb\0\0";
+        of.Flags=OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(id==40?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
+        if(id==40){
+            if(!collect(next)||!GetSaveFileNameW(&of))return;
+            auto b=encode(next);status(atomicWrite(file,b.data(),b.size())?L"已导出当前设置，不包含其他方案和布局。":L"导出失败。");return;
+        }
+        if(!GetOpenFileNameW(&of))return;
+        std::vector<unsigned char> data;
+        if(!readBytes(file,data)||!decode(data,next)){status(L"配置无效，保留原设置。");return;}
     }
-    int id=popup(menu);
-    if(id==1)slintWrite("MINI\t1");
-    if(id>=10&&id<=12){cfg.theme=id-10;syncTheme();persist();}
-    if(id>=20&&id<=22)
-        DialogBoxParamW(instance,MAKEINTRESOURCEW(IDD_BOSS_SETTINGS),dialogOwner(),quickProc,id-20);
+    S prompt=id==42?L"恢复默认设置？已存方案保留。":L"导入当前设置？请确认游戏路径可信：\n"+next.path;
+    if(promptBox(dialogOwner(),prompt.c_str(),L"鼠卫兵",MB_YESNO|MB_DEFBUTTON2)!=IDYES)return;
+    next.wednesdayReminder=cfg.wednesdayReminder;next.wednesdayFillDay=cfg.wednesdayFillDay;
+    next.profile=0;next.profileName.clear();next.restoreLayout=false;next.setupComplete=true;
+    if(!saveSettings(configPath,next)){status(L"保存失败。");return;}
+    releaseShortcuts();registerBoss(false,0,0,false);cfg=next;
+    sizingFields=true;
+    set(Path,cfg.path);set(Filter,cfg.filter);set(Count,std::to_wstring(cfg.count));set(Delay,std::to_wstring(cfg.delay));
+    set(Width,std::to_wstring(cfg.width));set(Height,std::to_wstring(cfg.height));set(Opacity,std::to_wstring(cfg.opacity));
+    SendMessageW(controls[LockRatio],BM_SETCHECK,cfg.lockRatio?BST_CHECKED:BST_UNCHECKED,0);
+    sizingFields=false;screens();refresh();slintSettings();desktopSetup();
+    status(L"设置已更新。");
+    if(cfg.bossEnabled)registerBoss(true,cfg.bossKey,cfg.bossMods);
+    registerShortcuts();
+}
+static void toolsMenu(int id){
+    persist();
+    if(id==14){miniActive=true;slintWrite("MINI\t1");desktopSetup();}
+    if(id>=10&&id<=13){cfg.theme=id-10;syncTheme();persist();}
+    if(id>=20&&id<=22)DialogBoxParamW(instance,MAKEINTRESOURCEW(IDD_BOSS_SETTINGS),dialogOwner(),quickProc,id-20);
+    if(id>=30&&id<=32){
+        int* flags[]={&cfg.smart,&cfg.alerts,&cfg.snap};
+        *flags[id-30]=!*flags[id-30];persist();desktopSetup();
+    }
+    if(id==33)undoLast();
+    if(id>=40&&id<=42)transferConfig(id);
+    if(id==43){
+        HMENU menu=CreatePopupMenu();
+        for(int n:{55,75,90,100})AppendMenuW(menu,MF_STRING|(cfg.miniAlpha==n?MF_CHECKED:0),n,(L"不透明度 "+std::to_wstring(n)+L"%").c_str());
+        AppendMenuW(menu,MF_STRING|(cfg.edge?MF_CHECKED:0),1,L"左右靠边自动收起");
+        int choice=popup(menu);if(choice==1)cfg.edge=!cfg.edge;else if(choice)cfg.miniAlpha=choice;
+        persist();
+    }
+    optionState();
 }

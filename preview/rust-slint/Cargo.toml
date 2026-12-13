@@ -1,10 +1,11 @@
 [package]
 name = "swb-slint-rust"
-version = "0.5.0"
+version = "0.8.0"
 edition = "2024"
 
 [dependencies]
-slint = { version = "=1.16.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "accessibility", "compat-1-2"] }
+raw-window-handle = "0.6.2"
+slint = { version = "=1.16.1", default-features = false, features = ["std", "raw-window-handle-06", "backend-winit", "renderer-software", "accessibility", "compat-1-2"] }
 
 [build-dependencies]
 slint-build = "=1.16.1"

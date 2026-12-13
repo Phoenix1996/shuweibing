@@ -18,6 +18,87 @@ unsafe extern "system" {
     fn AllowSetForegroundWindow(process_id: u32) -> i32;
 }
 
+// Keep non-client hit testing on the window thread, independent of Slint pointer capture.
+thread_local! { static SUBPAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+type Subclass = unsafe extern "system" fn(isize,u32,usize,isize,usize,usize) -> isize;
+
+#[link(name = "comctl32")]
+unsafe extern "system" {
+    fn SetWindowSubclass(w: isize, proc: Subclass, id: usize, data: usize) -> i32;
+    fn RemoveWindowSubclass(w: isize, proc: Subclass, id: usize) -> i32;
+    fn DefSubclassProc(w: isize, msg: u32, wp: usize, lp: isize) -> isize;
+}
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetWindowLongW(w: isize, index: i32) -> i32;
+    fn SetWindowLongW(w: isize, index: i32, value: i32) -> i32;
+    fn SetWindowPos(w: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    fn SystemParametersInfoW(action: u32, param: u32, value: *mut i32, flags: u32) -> i32;
+    fn GetClientRect(w: isize, rect: *mut i32) -> i32;
+    fn ScreenToClient(w: isize, pt: *mut i32) -> i32;
+    fn SetWindowRgn(w: isize, region: isize, repaint: i32) -> i32;
+}
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateRoundRectRgn(x: i32, y: i32, right: i32, bottom: i32, dx: i32, dy: i32) -> isize;
+    fn DeleteObject(obj: isize) -> i32;
+}
+
+fn round_panel(w: isize) {
+    unsafe {
+        let mut rect = [0; 4];
+        if GetClientRect(w, rect.as_mut_ptr()) == 0 { return; }
+        let [_, _, width, height] = rect;
+        if width <= 0 || height <= 0 { return; }
+        // Fixed logical widths in panel.slint give the actual rendering scale.
+        let logical = if height * 2 < width { 400 } else { 640 };
+        let diameter = (24 * width + logical / 2) / logical;
+        let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
+        if region != 0 && SetWindowRgn(w, region, 1) == 0 {
+            DeleteObject(region); // On success the system owns it.
+        }
+    }
+}
+
+const GWL_STYLE: i32 = -16;
+const WS_CAPTION: i32 = 0x00c00000;
+#[repr(C)]
+struct StyleChange { old: u32, new: u32 }
+
+unsafe extern "system" fn panel_proc(w: isize, msg: u32, wp: usize, lp: isize, id: usize, _: usize) -> isize {
+    unsafe {
+        // Winit can restore WS_CAPTION on activation or when toggling always-on-top.
+        // Preserve native dragging without letting Windows paint a second title bar.
+        if msg == 0x7c && wp as i32 == GWL_STYLE && lp != 0 { // WM_STYLECHANGING
+            let result = DefSubclassProc(w, msg, wp, lp);
+            (*(lp as *mut StyleChange)).new &= !(WS_CAPTION as u32);
+            return result;
+        }
+        if msg == 0x85 { return 0; } // WM_NCPAINT
+        if msg == 0x86 { return DefSubclassProc(w, msg, wp, -1); } // WM_NCACTIVATE without painting
+        if msg == 0x84 { // WM_NCHITTEST
+            let mut pos = [lp as i16 as i32, (lp >> 16) as i16 as i32];
+            let mut rect = [0; 4];
+            if ScreenToClient(w, pos.as_mut_ptr()) != 0 && GetClientRect(w, rect.as_mut_ptr()) != 0
+                && pos[0] >= 0 && pos[0] < rect[2] && pos[1] >= 0 && pos[1] < rect[3] {
+                let mini = rect[3] * 2 < rect[2];
+                let logical = if mini { 400 } else { 640 };
+                let x = pos[0] * logical / rect[2];
+                let y = pos[1] * logical / rect[2];
+                // Keep the profile picker, Back and window buttons in the client area.
+                let drag = if mini { y >= 56 || y < 8 }
+                    else if SUBPAGE.get() { y < 14 || (y < 60 && x < 450) }
+                    else { y < 13 || (y < 61 && (x < 169 || (276..287).contains(&x))) };
+                if drag { return 2; } // HTCAPTION
+            }
+        }
+        if msg == 0x82 { RemoveWindowSubclass(w, panel_proc, id); } // WM_NCDESTROY
+        let result = DefSubclassProc(w, msg, wp, lp);
+        if msg == 5 && wp != 1 { round_panel(w); } // WM_SIZE, except minimized
+        result
+    }
+}
+
 fn encode(value: &str) -> String {
     let mut output = String::new();
     for code in value.encode_utf16() {
@@ -66,20 +147,34 @@ fn read_host(output: impl std::io::Read, window: Weak<PreviewPanel>) {
     for line in BufReader::new(output).lines().map_while(Result::ok) {
         let fields: Vec<_> = line.split('\t').collect();
         match fields.as_slice() {
-            ["ROWS"] => rows.clear(),
-            ["ROW", key, title, state, size, volume, selected] => {
+            ["ROWS"] => { rows.clear(); }
+            ["ROW", key, title, state, size, volume, selected, icon @ ..] => {
+                let icon_buffer = if let Some(data) = icon.first().filter(|s| s.len() == 24 * 24 * 8 && s.is_ascii()) {
+                    let mut pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(24, 24);
+                    for (i, byte) in pixels.make_mut_bytes().iter_mut().enumerate() {
+                        *byte = u8::from_str_radix(&data[i*2..i*2+2], 16).unwrap_or(0);
+                    }
+                    // Image creation happens on the event thread below.
+                    Some(pixels)
+                } else {
+                    None
+                };
                 if let (Some(title), Some(state), Some(size), Some(volume)) =
                     (decode(title), decode(state), decode(size), decode(volume))
                 {
-                    rows.push(Client {
-                        key: (*key).into(), title, state, size, volume, selected: *selected == "1",
-                    });
+                    rows.push((
+                        SharedString::from(*key), title, state, size, volume, *selected == "1", icon_buffer,
+                    ));
                 }
             }
             ["END"] => {
                 let snapshot = std::mem::take(&mut rows);
                 let _ = window.upgrade_in_event_loop(move |panel| {
-                    panel.set_clients(ModelRc::new(VecModel::from(snapshot)));
+                    let clients: Vec<_> = snapshot.into_iter().map(|(key,title,state,size,volume,selected,pixels)| {
+                        let badge = pixels.map(slint::Image::from_rgba8_premultiplied).unwrap_or_default();
+                        Client { key,title,state,size,volume,selected,badge }
+                    }).collect();
+                    panel.set_clients(ModelRc::new(VecModel::from(clients)));
                 });
             }
             ["SETTINGS", path, count, delay, width, height, opacity, filter, locked, admin, monitor, names @ ..] => {
@@ -122,7 +217,26 @@ fn read_host(output: impl std::io::Read, window: Weak<PreviewPanel>) {
             ["SYNC"] => {
                 let _ = window.upgrade_in_event_loop(|panel| panel.invoke_save_on_park());
             }
+            ["SLOTS", names @ ..] => {
+                let names: Vec<_> = names.iter().filter_map(|n| decode(n)).collect();
+                let _ = window.upgrade_in_event_loop(move |panel| panel.set_slots(ModelRc::new(VecModel::from(names))));
+            }
+            ["PREFS", theme, flags] => {
+                let theme = theme.parse().unwrap_or(0);
+                let flags = flags.parse().unwrap_or(0);
+                let _ = window.upgrade_in_event_loop(move |panel| {
+                    panel.set_theme_id(theme);
+                    panel.set_flags(flags);
+                });
+            }
+            ["OPTIONS", value] => {
+                if let Some(value) = decode(value) {
+                    let _ = window.upgrade_in_event_loop(move |panel| panel.set_switches(value));
+                }
+            }
             ["THEME", night] => {
+                let blue = *night == "3";
+                let _ = window.upgrade_in_event_loop(move |panel| panel.set_blue(blue));
                 let dark = *night == "1";
                 let _ = window.upgrade_in_event_loop(move |panel| panel.set_night(dark));
             }
@@ -212,6 +326,10 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
     let panel = PreviewPanel::new()?;
+    let mut motion = 1;
+    unsafe { SystemParametersInfoW(0x1042, 0, &mut motion, 0); } // SPI_GETCLIENTAREAANIMATION
+    panel.set_motion(motion != 0);
+    panel.on_subpage(|open| SUBPAGE.set(open));
     panel.set_expanded(expanded);
     let input: Pipe = Rc::new(RefCell::new(is_panel.then(|| Box::new(io::stdout()) as Box<dyn Write>)));
     if is_panel {
@@ -237,12 +355,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let pipe = input.clone();
     panel.on_command(move |command| {
         if let Some(panel) = window.upgrade() {
-            if let Some(pid) = host_pid.filter(|_| command.starts_with("row\t") || matches!(command.as_str(),
+            if let Some(pid) = host_pid.filter(|_| command.contains(':') || command.starts_with("row\t") || matches!(command.as_str(),
                 "tools" | "next" | "profiles" | "admin" | "help" | "browse" | "scan" | "launch" | "close" | "boss-settings")) {
                 // The visible panel received the click. Its core owns the native dialogs.
                 unsafe { AllowSetForegroundWindow(pid) };
             }
-            send_settings(&panel, &pipe);
+            if !command.starts_with("peek") && command != "unpeek" { send_settings(&panel, &pipe); }
+            if command == "exit" && !is_panel {
+                let _ = slint::quit_event_loop();
+                return;
+            }
             if !send(&pipe, &command) {
                 panel.set_status("窗口管理核心没有连接。".into());
             }
@@ -253,7 +375,19 @@ fn main() -> Result<(), slint::PlatformError> {
         send(&pipe, if expanded { "details\t1" } else { "details\t0" });
     });
     let pipe = input.clone();
+    let selected_panel = panel.as_weak();
     panel.on_select_client(move |key, checked| {
+        use slint::Model;
+        if let Some(panel) = selected_panel.upgrade() {
+            let model = panel.get_clients();
+            for i in 0..model.row_count() {
+                if let Some(mut row) = model.row_data(i).filter(|r| r.key == key) {
+                    row.selected = checked;
+                    model.set_row_data(i, row);
+                    break;
+                }
+            }
+        }
         send(&pipe, &format!("select\t{key}\t{}", u8::from(checked)));
     });
     let window = panel.as_weak();
@@ -300,8 +434,37 @@ fn main() -> Result<(), slint::PlatformError> {
         CloseRequestResponse::HideWindow
     });
     panel.show()?;
+    let weak = panel.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_millis(35), move || attach_panel(weak, 40));
     if is_panel {
         send(&input, "ready");
     }
     slint::run_event_loop_until_quit()
+}
+
+// Winit may defer creating the native window until the first event-loop iteration.
+fn attach_panel(weak: Weak<PreviewPanel>, attempts: u8) {
+    let Some(panel) = weak.upgrade() else { return; };
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if let Ok(handle) = panel.window().window_handle().window_handle() {
+        if let RawWindowHandle::Win32(win) = handle.as_raw() {
+            let hwnd = win.hwnd.get();
+            unsafe {
+                if SetWindowSubclass(hwnd, panel_proc, 1, 0) != 0 {
+                    let style = GetWindowLongW(hwnd, GWL_STYLE);
+                    if style & WS_CAPTION != 0 {
+                        SetWindowLongW(hwnd, GWL_STYLE, style & !WS_CAPTION);
+                        // SWP_FRAMECHANGED without moving, resizing, activating or reordering.
+                        SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x37);
+                    }
+                    round_panel(hwnd);
+                    return;
+                }
+            }
+        }
+    }
+    if attempts > 0 {
+        slint::Timer::single_shot(std::time::Duration::from_millis(25),
+            move || attach_panel(weak, attempts - 1));
+    }
 }

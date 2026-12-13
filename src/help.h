@@ -20,7 +20,7 @@ inline constexpr Topic topics[]={
                   {ui::Monitor,L"尺寸没有生效",L"切换游戏到窗口模式，或尝试较小的宽高。"}}},
     {L"窗口与老板键",{{ui::Window,L"选择要操作的窗口",L"展开「窗口选择 / 高级设置」，在表格中勾选目标，点「更多」单独操作。"},
                     {ui::Hide,L"一键隐藏和恢复",L"默认 Ctrl + Alt + H。再按一次恢复同一批窗口。快捷键可在设置中修改。"},
-                    {ui::Info,L"批量关闭",L"确认后正常退出列表中所有客户端，包含未勾选项。请先保存游戏进度。"}}},
+                    {ui::Info,L"批量关闭",L"先选择关闭选中、仅留首个或关闭全部，再确认。请先保存游戏进度。"}}},
     {L"声音",{{ui::Sound,L"逐个调整音量",L"点对应行的「音量 %」，填写 0–100，再点同一行「应用」。"},
               {ui::Window,L"快速静音",L"勾选目标窗口，再点主面板「静音 / 取消静音」。"},
               {ui::Info,L"无法读取独立音量",L"先让游戏播放声音，再点刷新。共享会话可在游戏内调节。"}}},
@@ -109,7 +109,7 @@ inline LRESULT CALLBACK proc(HWND w,UINT message,WPARAM wp,LPARAM lp){
     auto* view=(View*)GetWindowLongPtrW(w,GWLP_USERDATA);
     switch(message){
     case WM_CREATE:{
-        view=new View;
+        view=new View;dialogTheme::frame(w);
         if(auto options=(const Options*)((CREATESTRUCTW*)lp)->lpCreateParams){
             if(options->about)view->about=options->about;
             view->updates=options->updates;
@@ -151,29 +151,29 @@ inline LRESULT CALLBACK proc(HWND w,UINT message,WPARAM wp,LPARAM lp){
         auto& item=*(DRAWITEMSTRUCT*)lp;
         bool selected=item.CtlID==UINT(101+view->selected);
         bool close=item.CtlID==IDCANCEL;
-        SetDCBrushColor(item.hDC,ui::Canvas);
+        SetDCBrushColor(item.hDC,dialogTheme::Canvas);
         FillRect(item.hDC,&item.rcItem,(HBRUSH)GetStockObject(DC_BRUSH));
-        auto fill=selected||close?ui::Accent:ui::Paper;
-        ui::rounded(item.hDC,item.rcItem,fill,selected||close?fill:ui::Line,view->px(6));
+        auto fill=selected||close?dialogTheme::Accent:dialogTheme::Paper;
+        ui::rounded(item.hDC,item.rcItem,fill,selected||close?fill:dialogTheme::Line,view->px(6));
         wchar_t caption[64]{};GetWindowTextW(item.hwndItem,caption,64);
         auto old=SelectObject(item.hDC,view->body);
-        SetBkMode(item.hDC,TRANSPARENT);SetTextColor(item.hDC,selected||close?ui::Paper:ui::Ink);
+        SetBkMode(item.hDC,TRANSPARENT);SetTextColor(item.hDC,selected||close?dialogTheme::Paper:dialogTheme::Ink);
         RECT label=item.rcItem;DrawTextW(item.hDC,caption,-1,&label,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-        if(item.itemState&ODS_FOCUS){InflateRect(&label,-view->px(3),-view->px(3));DrawFocusRect(item.hDC,&label);}
+        if((item.itemState&ODS_FOCUS)&&!(item.itemState&ODS_NOFOCUSRECT)){InflateRect(&label,-view->px(3),-view->px(3));DrawFocusRect(item.hDC,&label);}
         SelectObject(item.hDC,old);return TRUE;
     }break;
     case WM_CTLCOLORSTATIC:{
-        auto dc=(HDC)wp;SetTextColor(dc,ui::Ink);SetBkMode(dc,TRANSPARENT);
-        return (LRESULT)GetStockObject(WHITE_BRUSH);
+        auto dc=(HDC)wp;SetTextColor(dc,dialogTheme::Ink);SetBkMode(dc,TRANSPARENT);
+        return dialogTheme::brush(dc,dialogTheme::Paper);
     }
     case WM_PAINT:if(view){
         PAINTSTRUCT paint{};HDC dc=BeginPaint(w,&paint);RECT r{};GetClientRect(w,&r);
-        SetDCBrushColor(dc,ui::Canvas);FillRect(dc,&r,(HBRUSH)GetStockObject(DC_BRUSH));
+        SetDCBrushColor(dc,dialogTheme::Canvas);FillRect(dc,&r,(HBRUSH)GetStockObject(DC_BRUSH));
         for(int i=0;i<3;i++){
             int y=61+i*88;
-            ui::rounded(dc,{view->px(20),view->px(y),r.right-view->px(20),view->px(y+80)},ui::Paper,ui::Line,view->px(8));
-            ui::rounded(dc,{view->px(32),view->px(y+11),view->px(60),view->px(y+39)},ui::Tint,ui::Tint,view->px(6));
-            ui::symbol(dc,{view->px(37),view->px(y+16),view->px(55),view->px(y+34)},topics[view->selected].cards[i].icon,ui::Accent);
+            ui::rounded(dc,{view->px(20),view->px(y),r.right-view->px(20),view->px(y+80)},dialogTheme::Paper,dialogTheme::Line,view->px(8));
+            ui::rounded(dc,{view->px(32),view->px(y+11),view->px(60),view->px(y+39)},dialogTheme::Tint,dialogTheme::Tint,view->px(6));
+            ui::symbol(dc,{view->px(37),view->px(y+16),view->px(55),view->px(y+34)},topics[view->selected].cards[i].icon,dialogTheme::Accent);
         }
         EndPaint(w,&paint);return 0;
     }break;

@@ -9,6 +9,12 @@
 106 RCDATA "../.build/slint-bundle-panel.exe"
 107 RCDATA "third_party/slint/GPL-3.0-only.txt"
 #endif
+109 DIALOGEX 0, 0, 310, 100
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "鼠卫兵"
+FONT 10, "Microsoft YaHei UI"
+BEGIN
+END
 108 DIALOGEX 0, 0, 212, 65
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "鼠卫兵"
@@ -31,8 +37,8 @@ BEGIN
  PUSHBUTTON "取消", IDCANCEL, 176, 76, 50, 14
 END
 1 VERSIONINFO
-FILEVERSION 0,5,0,0
-PRODUCTVERSION 0,5,0,0
+FILEVERSION 0,8,0,0
+PRODUCTVERSION 0,8,0,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0
 FILEOS VOS_NT_WINDOWS32
@@ -43,9 +49,9 @@ BEGIN
   BLOCK "040904B0"
   BEGIN
    VALUE "FileDescription", "鼠卫兵 — 轻量窗口管家\0"
-   VALUE "FileVersion", "0.5.0\0"
+   VALUE "FileVersion", "0.8.0\0"
    VALUE "ProductName", "鼠卫兵\0"
-   VALUE "ProductVersion", "0.5.0\0"
+   VALUE "ProductVersion", "0.8.0\0"
    VALUE "OriginalFilename", "鼠卫兵.exe\0"
    VALUE "CompanyName", "Phoenix Feng\0"
    VALUE "LegalCopyright", "Copyright (c) 2026 Phoenix Feng and contributors\0"

@@ -1,5 +1,6 @@
 """Exercise the live host protocol using only a named synthetic client."""
 
+import ctypes
 import os
 import queue
 import shutil
@@ -19,6 +20,30 @@ def encode(value):
 def decode(value):
     return b"".join(int(value[i:i + 4], 16).to_bytes(2, "little")
                     for i in range(0, len(value), 4)).decode("utf-16le")
+
+
+def cancel_close_prompt(pid):
+    # Never interact with another instance or the real game.
+    user = ctypes.windll.user32
+    owner = ctypes.c_ulong()
+    user.FindWindowExW.restype = ctypes.c_void_p
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        previous = None
+        while True:
+            handle = user.FindWindowExW(None, ctypes.c_void_p(previous), "#32770", "鼠卫兵 · 关闭游戏")
+            if not handle:
+                break
+            previous = handle
+            window = ctypes.c_void_p(handle)
+            user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+            if owner.value == pid and user.IsWindowVisible(window):
+                default = user.SendMessageW(window, 0x0400, 0, 0) & 0xffff  # DM_GETDEFID
+                user.PostMessageW(window, 0x0010, 0, 0)  # WM_CLOSE
+                assert default == 7, f"Expected IDNO, got {default}"
+                return
+        time.sleep(0.05)
+    raise RuntimeError("Missing close confirmation")
 
 
 def run(host, probe, scratch):
@@ -86,7 +111,16 @@ def run(host, probe, scratch):
             assert decode(row[2]).startswith("1 · ")
             another = subprocess.Popen([str(image), "--startup-fixture", str(folder / "second.txt")], env=environment)
             try:
-                expect(lambda m: m[0] == "ROW" and m[1] != key, "automatic client detection")
+                second = expect(lambda m: m[0] == "ROW" and m[1] != key, "automatic client detection")
+                send("move", second[1], "-1")
+                expect(lambda m: m[0] == "ROW" and m[1] == second[1] and decode(m[2]).startswith("1 · "), "reorder clients")
+                expect(lambda m: m[0] == "END", "end reordered snapshot")
+                send("profiles")
+                expect(lambda m: m[0] == "SLOTS" and len(m) == 6, "profile manager")
+                send("tools")
+                expect(lambda m: m[0] == "OPTIONS" and "智能静音" in decode(m[1]), "preferences")
+                send("tool:13")
+                expect(lambda m: m == ["THEME", "3"], "blue theme")
             finally:
                 if another.poll() is None:
                     another.terminate()
@@ -102,6 +136,16 @@ def run(host, probe, scratch):
             send("settings", *fields, "1", "0")
             send("resize")
             expect(lambda m: m[0] == "ROW" and m[1] == key and decode(m[4]) == "960 × 540", "real window resize")
+            send("arrange")
+            expect(lambda m: m[0] == "STATUS" and "排列完成" in decode(m[1]), "arrangement")
+            send("tool:33")
+            expect(lambda m: m[0] == "STATUS" and "请求恢复 1" in decode(m[1]), "undo arrangement")
+            send("tool:12")
+            expect(lambda m: m == ["THEME", "1"], "dark theme")
+            send("batch:0")
+            cancel_close_prompt(backend.pid)
+            send("refresh")
+            expect(lambda m: m[0] == "ROW" and m[1] == key, "client preserved after cancel")
             send("volume", key + "-stale", "35")
             expect(lambda m: m[0] == "STATUS" and "身份已改变" in decode(m[1]), "stale identity rejection")
             send("volume", key, "101")

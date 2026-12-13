@@ -128,6 +128,7 @@ static void slintShowPanel(){
     }
 }
 static void slintHidePanel(){
+    unpeek();normalPanel();
     slintPanelVisible=false;
     if(slintManager){
         if(!slintChild)return;
@@ -137,6 +138,7 @@ static void slintHidePanel(){
     }else slintWrite("HIDE");
 }
 static void slintTrayTick(){
+    if(previewWindow&&(!valid(previewSource)||GetForegroundWindow()!=slintFrontendWindow()))unpeek();
     if(slintManager&&slintParked&&!slintOutput){
         if(slintChild&&WaitForSingleObject(slintChild,0)==WAIT_OBJECT_0){
             CloseHandle(slintChild);slintChild=nullptr;slintChildPid=0;
@@ -165,6 +167,41 @@ static void slintShutdown(){
 static std::string slintId(const Target& t){
     return std::to_string((uintptr_t)t.hwnd)+":"+std::to_string(t.pid)+":"+std::to_string(t.born);
 }
+// Copy a borrowed window icon to a small premultiplied RGBA buffer. No client files are opened.
+static std::string clientIcon(const Target& t){
+    if(!detailsOpen||!valid(t))return {};
+    HICON icon=(HICON)GetClassLongPtrW(t.hwnd,GCLP_HICONSM);
+    if(!icon)icon=(HICON)GetClassLongPtrW(t.hwnd,GCLP_HICON);
+    if(!icon){
+        DWORD_PTR handle=0;
+        SendMessageTimeoutW(t.hwnd,WM_GETICON,ICON_SMALL2,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,30,&handle);
+        icon=(HICON)handle;
+    }
+    if(!icon)return {};
+    constexpr int side=24;
+    BITMAPINFO info{};auto& header=info.bmiHeader;header.biSize=sizeof(header);
+    header.biWidth=side;header.biHeight=-side;header.biPlanes=1;header.biBitCount=32;
+    HDC dc=CreateCompatibleDC(nullptr);if(!dc)return {};
+    void* raw=nullptr;HBITMAP bmp=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&raw,nullptr,0);
+    std::string out;
+    if(bmp&&raw){
+        HGDIOBJ old=SelectObject(dc,bmp);memset(raw,0,side*side*4);
+        if(DrawIconEx(dc,0,0,icon,side,side,0,nullptr,DI_NORMAL)){
+            GdiFlush();auto pixels=(unsigned char*)raw;
+            constexpr char hex[]="0123456789abcdef";
+            out.reserve(side*side*8);bool visible=false;
+            for(int i=0;i<side*side*4;i+=4){
+                if(pixels[i+3])visible=true;
+                for(int k:{2,1,0,3}){
+                    auto v=pixels[i+k];out+=hex[v>>4];out+=hex[v&15];
+                }
+            }
+            if(!visible)out.clear();
+        }
+        SelectObject(dc,old);
+    }
+    if(bmp)DeleteObject(bmp);DeleteDC(dc);return out;
+}
 static void slintRows(){
     slintWrite("ROWS");
     for(int i=0;i<(int)targets.size();i++){
@@ -174,7 +211,7 @@ static void slintRows(){
         ListView_GetItemText(listWindow,i,4,volume,32);
         slintWrite("ROW\t"+slintId(targets[i])+"\t"+slintEncode(rowTitle(i))+"\t"+
             slintEncode(state)+"\t"+slintEncode(size)+"\t"+slintEncode(volume)+"\t"+
-            (ListView_GetCheckState(listWindow,i)?"1":"0"));
+            (ListView_GetCheckState(listWindow,i)?"1":"0")+std::string("\t")+clientIcon(targets[i]));
     }
     slintWrite("END");
 }
@@ -206,6 +243,7 @@ static void slintSettings(){
     slintLaunchState();
 }
 static INT_PTR CALLBACK slintBossDialog(HWND dialog,UINT message,WPARAM wp,LPARAM){
+    if(message==WM_INITDIALOG)dialogTheme::style(dialog);
     switch(message){
     case WM_INITDIALOG:
         bossDialog=dialog;
@@ -269,9 +307,38 @@ static void slintCommand(){
     if(action=="path-check"&&parts.size()==2){
         S path;if(slintDecode(parts[1],path))slintReportPath(path);return;
     }
-    if(action=="tools"){toolsMenu();return;}
+    if(action=="tools"){optionState();return;}
+    if(action=="normal"){normalPanel();return;}
+    if(action=="unpeek"){unpeek();return;}
+    if((action=="peek"||action=="move")&&parts.size()>=2){
+        for(int i=0;i<(int)targets.size();i++)if(slintId(targets[i])==parts[1]&&valid(targets[i])){
+            if(action=="peek"){peek(targets[i]);return;}
+            unpeek();
+            if(parts.size()!=3||parts[2].empty())return;
+            bool negative=parts[2][0]=='-';int offset=0;
+            if(!number(S(parts[2].begin()+negative,parts[2].end()),1,10000,offset))return;
+            int j=std::clamp(i+(negative?-offset:offset),0,(int)targets.size()-1);
+            customOrder=targets;customOrder.erase(customOrder.begin()+i);customOrder.insert(customOrder.begin()+j,targets[i]);
+            if(i<20&&j<20){
+                auto shift=[&](auto& fields){
+                    if(i<j)std::rotate(fields+i,fields+i+1,fields+j+1);
+                    if(j<i)std::rotate(fields+j,fields+i,fields+i+1);
+                };
+                shift(cfg.aliases);shift(cfg.devices);shift(cfg.destinations);persist();
+            }
+            refresh();status(L"已调整当前窗口顺序。");return;
+        }
+        return;
+    }
+    if(action.size()>5&&action[4]==':'){
+        int id=0;if(!number(S(action.begin()+5,action.end()),1,99,id))return;
+        if(action.substr(0,4)=="slot"){profileMenu(id);slotList();}
+        if(action.substr(0,4)=="tool")toolsMenu(id);
+        return;
+    }
+    if(action=="batch:0"||action=="batch:1"||action=="batch:2"){closeAllGames(action.back()-'0');return;}
     if(action=="next"){cycleClient();return;}
-    if(action=="profiles"){profileMenu();return;}
+    if(action=="profiles"){slotList();return;}
     if(action=="fill"||action=="append"){
         cfg.fill=action=="fill";persist();slintSettings();
         status(cfg.fill?L"补齐模式 · 只启动缺少的数量。":L"追加模式 · 每次启动指定数量。");return;
