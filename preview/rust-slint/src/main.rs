@@ -51,7 +51,7 @@ fn round_panel(w: isize) {
         let [_, _, width, height] = rect;
         if width <= 0 || height <= 0 { return; }
         // Fixed logical widths in panel.slint give the actual rendering scale.
-        let logical = if height * 2 < width { 400 } else { 640 };
+        let logical = if height * 2 < width { 400 } else { PANEL_WIDTH };
         let diameter = (24 * width + logical / 2) / logical;
         let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
         if region != 0 && SetWindowRgn(w, region, 1) == 0 {
@@ -60,6 +60,8 @@ fn round_panel(w: isize) {
     }
 }
 
+// Keep the logical width and title hit areas in sync with PreviewPanel.
+const PANEL_WIDTH: i32 = 600;
 const GWL_STYLE: i32 = -16;
 const WS_CAPTION: i32 = 0x00c00000;
 #[repr(C)]
@@ -82,13 +84,13 @@ unsafe extern "system" fn panel_proc(w: isize, msg: u32, wp: usize, lp: isize, i
             if ScreenToClient(w, pos.as_mut_ptr()) != 0 && GetClientRect(w, rect.as_mut_ptr()) != 0
                 && pos[0] >= 0 && pos[0] < rect[2] && pos[1] >= 0 && pos[1] < rect[3] {
                 let mini = rect[3] * 2 < rect[2];
-                let logical = if mini { 400 } else { 640 };
+                let logical = if mini { 400 } else { PANEL_WIDTH };
                 let x = pos[0] * logical / rect[2];
                 let y = pos[1] * logical / rect[2];
                 // Keep the profile picker, Back and window buttons in the client area.
                 let drag = if mini { y >= 56 || y < 8 }
-                    else if SUBPAGE.get() { y < 14 || (y < 60 && x < 450) }
-                    else { y < 13 || (y < 61 && (x < 169 || (276..287).contains(&x))) };
+                    else if SUBPAGE.get() { y < 14 || (y < 60 && x < 410) }
+                    else { y < 13 || (y < 61 && (x < 157 || (246..331).contains(&x))) };
                 if drag { return 2; } // HTCAPTION
             }
         }
@@ -328,6 +330,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let panel = PreviewPanel::new()?;
     let mut motion = 1;
     unsafe { SystemParametersInfoW(0x1042, 0, &mut motion, 0); } // SPI_GETCLIENTAREAANIMATION
+    panel.set_version(env!("CARGO_PKG_VERSION").into());
     panel.set_motion(motion != 0);
     panel.on_subpage(|open| SUBPAGE.set(open));
     panel.set_expanded(expanded);
@@ -356,7 +359,7 @@ fn main() -> Result<(), slint::PlatformError> {
     panel.on_command(move |command| {
         if let Some(panel) = window.upgrade() {
             if let Some(pid) = host_pid.filter(|_| command.contains(':') || command.starts_with("row\t") || matches!(command.as_str(),
-                "tools" | "next" | "profiles" | "admin" | "help" | "browse" | "scan" | "launch" | "close" | "boss-settings")) {
+                "tools" | "next" | "profiles" | "admin" | "help" | "updates" | "project" | "browse" | "scan" | "launch" | "close" | "boss-settings")) {
                 // The visible panel received the click. Its core owns the native dialogs.
                 unsafe { AllowSetForegroundWindow(pid) };
             }

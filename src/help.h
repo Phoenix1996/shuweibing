@@ -10,7 +10,7 @@ struct Card {ui::Symbol icon; const wchar_t* title; const wchar_t* detail;};
 struct Topic {const wchar_t* tab; Card cards[3];};
 inline constexpr Topic topics[]={
     {L"入门",{{ui::Folder,L"查找游戏",L"点「查找」自动读取路径，也可扫描安装文件夹。"},
-              {ui::Play,L"设置数量后启动",L"确认尺寸和数量，点击「启动 / 多开」。"},
+              {ui::Play,L"设置数量后启动",L"确认尺寸和数量，点击「启动 / 多开」。间隔在「工具」中设置。"},
               {ui::Shield,L"管理权限",L"如果游戏以管理员身份运行，点底部「管理员启动」。"}}},
     {L"启动与更新",{{ui::Play,L"普通启动",L"按设定数量追加客户端。窗口就绪后会自动排列。"},
                   {ui::Refresh,L"周三先更新，再补齐",L"周三 9 点后选择单客户端更新。完成后再点启动。\r\n已有 1 个 + 目标 2 个 → 只启动 1 个。"},
@@ -50,13 +50,13 @@ inline void refresh(HWND w,View& view){
             cards[0].detail=L"勾选「补齐数量」只开缺少的客户端。点顶部「方案」保存或切换常用设置。";
         }
         if(view.selected==2){
-            cards[1].detail=L"「自动排列」按设定尺寸排放。「智能适配」按当前屏幕和勾选数量计算合适尺寸。";
+            cards[1].detail=L"「自动排列」按设定尺寸排放。展开「高级设置」可选择屏幕或使用「智能适配」。";
             cards[2].title=L"记住布局与分屏";
             cards[2].detail=L"在「方案」中记住布局。也可在表格「更多」中按编号分配屏幕，自动排列时生效。";
         }
         if(view.selected==3){
             cards[0].detail=L"点击「窗口管理」右侧的「高级设置」，在表格中勾选目标。";
-            cards[1].detail=L"默认 Ctrl + Alt + H。再按一次恢复同一批窗口。点击主面板上的「老板键」可更改或停用。";
+            cards[1].detail=L"默认 Ctrl + Alt + H。再按一次恢复同一批窗口。在「工具 → 快捷键」中更改或停用老板键。";
         }
         if(view.selected==5){
             cards[0].title=L"工具与托盘";

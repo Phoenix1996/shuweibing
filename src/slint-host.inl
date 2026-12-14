@@ -307,6 +307,11 @@ static void slintCommand(){
     if(action=="path-check"&&parts.size()==2){
         S path;if(slintDecode(parts[1],path))slintReportPath(path);return;
     }
+    if(action=="updates"){about();return;}
+    if(action=="project"){
+        ShellExecuteW(dialogOwner(),L"open",L"https://github.com/Phoenix1996/shuweibing",nullptr,nullptr,SW_SHOWNORMAL);
+        return;
+    }
     if(action=="tools"){optionState();return;}
     if(action=="normal"){normalPanel();return;}
     if(action=="unpeek"){unpeek();return;}

@@ -362,9 +362,19 @@ static bool collect(Settings& c,bool notify=true){
     c.screen=screen>=0?screen+1:0;
     if(screen>=0&&screen<(int)monitors.size())c.devices[20]=monitors[screen].device;
     c.columns=0;c.lockRatio=SendMessageW(controls[LockRatio],BM_GETCHECK,0,0)==BST_CHECKED;
-    bool ok=!c.filter.empty()&&c.filter.size()<=256&&number(value(Width),160,7680,c.width)&&number(value(Height),90,4320,c.height)&&number(value(Count),1,20,c.count)&&number(value(Delay),500,10000,c.delay)&&number(value(Opacity),20,100,c.opacity);
-    if(ok&&c.lockRatio){c.height=gameHeight(c.width);sizingFields=true;set(Height,std::to_wstring(c.height));sizingFields=false;}
-    if(!ok&&notify)promptBox(dialogOwner(),L"请检查输入：宽 160–7680，高 90–4320；启动数量 1–20；间隔 500–10000 毫秒；不透明度 20–100%。筛选词不可为空。",L"鼠卫兵 · 输入检查",MB_OK|MB_ICONINFORMATION);return ok;
+    const wchar_t* error=nullptr;
+    if(!number(value(Count),1,20,c.count))error=L"启动数量请填写 1–20。";
+    else if(!number(value(Width),160,7680,c.width))error=L"窗口宽度请填写 160–7680。";
+    else if(!number(value(Height),90,4320,c.height))error=L"窗口高度请填写 90–4320。";
+    else if(!number(value(Delay),500,10000,c.delay))error=L"请在「工具 → 常规设置」中将启动间隔设为 500–10000 毫秒。";
+    else if(!number(value(Opacity),20,100,c.opacity))error=L"请在「高级设置」中将不透明度设为 20–100%。";
+    else if(c.filter.empty()||c.filter.size()>256)error=L"请在「高级设置」中填写筛选词，长度为 1–256 个字符。";
+    if(error){
+        if(notify)promptBox(dialogOwner(),error,L"鼠卫兵 · 输入检查",MB_OK|MB_ICONINFORMATION);
+        return false;
+    }
+    if(c.lockRatio){c.height=gameHeight(c.width);sizingFields=true;set(Height,std::to_wstring(c.height));sizingFields=false;}
+    return true;
 }
 static void persist(){Settings c;if(collect(c,false)){cfg=c;if(!saveSettings(configPath,cfg))status(L"配置保存失败；本次窗口操作仍可使用。请检查磁盘空间和用户目录权限。");}}
 static BOOL CALLBACK enumMonitor(HMONITOR h,HDC,LPRECT,LPARAM){MONITORINFOEXW m{};m.cbSize=sizeof(m);if(GetMonitorInfoW(h,&m)){S name=L"屏幕 "+std::to_wstring(monitors.size()+1)+L" · "+std::to_wstring(m.rcWork.right-m.rcWork.left)+L"×"+std::to_wstring(m.rcWork.bottom-m.rcWork.top);if(m.dwFlags&MONITORINFOF_PRIMARY)name+=L"（主屏）";DISPLAY_DEVICEW dev{sizeof(dev)};
