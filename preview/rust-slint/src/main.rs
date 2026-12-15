@@ -90,7 +90,7 @@ unsafe extern "system" fn panel_proc(w: isize, msg: u32, wp: usize, lp: isize, i
                 // Keep the profile picker, Back and window buttons in the client area.
                 let drag = if mini { y >= 56 || y < 8 }
                     else if SUBPAGE.get() { y < 14 || (y < 60 && x < 410) }
-                    else { y < 13 || (y < 61 && (x < 157 || (246..331).contains(&x))) };
+                    else { y < 13 || (y < 61 && x < 315) };
                 if drag { return 2; } // HTCAPTION
             }
         }

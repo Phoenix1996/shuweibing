@@ -24,7 +24,7 @@ inline constexpr Topic topics[]={
     {L"声音",{{ui::Sound,L"逐个调整音量",L"点对应行的「音量 %」，填写 0–100，再点同一行「应用」。"},
               {ui::Window,L"快速静音",L"勾选目标窗口，再点主面板「静音 / 取消静音」。"},
               {ui::Info,L"无法读取独立音量",L"先让游戏播放声音，再点刷新。共享会话可在游戏内调节。"}}},
-    {L"托盘与关于",{{ui::Monitor,L"收起到托盘",L"点「后台」或最小化。双击托盘图标恢复面板。"},
+    {L"托盘与关于",{{ui::Monitor,L"收起到托盘",L"点最小化收进托盘。双击托盘图标恢复面板。"},
                   {ui::Refresh,L"检查软件更新",L"从「关于 · 更新」查看。确认后才下载并安装。"},
                   {ui::Book,L"关于鼠卫兵",L"作者 Phoenix Feng。感谢摸鼠小工具带来的启发。关闭主窗口可退出鼠卫兵。"}}}
 };
@@ -44,7 +44,7 @@ inline void refresh(HWND w,View& view){
     const auto& topic=topics[view.selected];
     for(int i=0;i<3;i++)cards[i]=topic.cards[i];
     if(!view.about.empty()){
-        if(view.selected==0)cards[2].detail=L"如果游戏以管理员身份运行，点击主面板右上角的「管理员启动」。";
+        if(view.selected==0)cards[2].detail=L"如果游戏以管理员身份运行，点击主面板右下角的权限盾牌并确认。";
         if(view.selected==1){
             cards[0].title=L"追加或补齐";
             cards[0].detail=L"勾选「补齐数量」只开缺少的客户端。点顶部「方案」保存或切换常用设置。";
@@ -60,7 +60,7 @@ inline void refresh(HWND w,View& view){
         }
         if(view.selected==5){
             cards[0].title=L"工具与托盘";
-            cards[0].detail=L"「工具」可切换迷你面板、主题并设快捷键。「后台」收进托盘，右键可直接操作。";
+            cards[0].detail=L"「工具」可切换迷你面板、主题并设快捷键。最小化收进托盘，右键可直接操作。";
             cards[1].title=L"软件更新";
             cards[1].detail=view.updates?L"可在下方检查更新或设置启动时自动检查。下载前会询问。":L"请从项目主页下载最新版本。";
             cards[2].detail=view.about.c_str();

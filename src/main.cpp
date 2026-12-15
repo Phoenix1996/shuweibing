@@ -717,7 +717,7 @@ static void bossFinishTick(){
     KillTimer(mainWindow,5);bossBusy=false;
     if(!bossActive&&!bossHidden.empty())bossActive=true;
     saveHidden();refresh();
-    if(!settled){if(bossPanelVisible){if(slintHost)slintShowPanel();else{ShowWindow(mainWindow,SW_RESTORE);SetForegroundWindow(mainWindow);}}status(L"部分窗口没有响应老板键；可重试，若游戏以管理员运行，请点击“管理员启动”。");}
+    if(!settled){if(bossPanelVisible){if(slintHost)slintShowPanel();else{ShowWindow(mainWindow,SW_RESTORE);SetForegroundWindow(mainWindow);}}status(L"部分窗口没有响应老板键；可重试，若游戏以管理员运行，请点击右下角的权限盾牌。");}
 }
 static void toggleBossRows(const std::vector<Target>& rows){
     if(bossBusy)return;stopArrangement();
@@ -743,6 +743,12 @@ static bool isElevated(){
     TOKEN_ELEVATION info{};DWORD bytes{};bool result=GetTokenInformation(token,TokenElevation,&info,sizeof(info),&bytes)&&info.TokenIsElevated;CloseHandle(token);return result;
 }
 static S adminHint(bool admin){return admin?L"已以系统管理员身份运行":L"普通权限 · 建议以系统管理员身份运行";}
+static bool confirmAdminRestart(){
+    if(elevated){status(L"当前已以系统管理员身份运行。");return false;}
+    return promptBox(dialogOwner(),
+        L"是否以管理员身份重新启动鼠卫兵？\n\n确认后将保存当前设置，并向 Windows 请求管理员权限。如果取消，当前面板会继续运行。",
+        L"鼠卫兵 · 管理员启动",MB_YESNO|MB_DEFBUTTON2)==IDYES;
+}
 static void restartAdmin(){
     if(elevated){status(L"当前已以系统管理员身份运行。");return;}
     Settings next;if(!collect(next))return;
@@ -756,7 +762,7 @@ static void restartAdmin(){
 static bool resolveLaunch(const S& path,const S& args,LaunchSpec& output,S& error){
     if(path.empty()){error=L"尚未设置游戏路径，请点“查找”自动读取或扫描安装文件夹。";return false;}
     DWORD attributes=GetFileAttributesW(path.c_str());
-    if(attributes==INVALID_FILE_ATTRIBUTES){DWORD e=GetLastError();error=e==ERROR_ACCESS_DENIED?L"无法读取游戏路径：权限不足。请检查目录访问权限，或点击“管理员启动”。":L"游戏路径不存在或已移动，请点“查找”重新定位安装目录。";return false;}
+    if(attributes==INVALID_FILE_ATTRIBUTES){DWORD e=GetLastError();error=e==ERROR_ACCESS_DENIED?L"无法读取游戏路径：权限不足。请检查目录访问权限，或点击右下角的权限盾牌。":L"游戏路径不存在或已移动，请点“查找”重新定位安装目录。";return false;}
     if(attributes&FILE_ATTRIBUTE_DIRECTORY){error=L"这里需要 .exe 文件，请点“查找 → 扫描所选文件夹”选择该安装目录。";return false;}
     if(path.size()<4||lower(path).substr(path.size()-4)!=L".exe"){error=L"所选文件不是 .exe，请选择安装目录的 Launch.exe 或 bin\\onmyoji.exe。";return false;}
     LaunchSpec candidate{path,args,folderOf(path),false};S name=lower(path.substr(path.find_last_of(L"\\/")+1));
@@ -781,7 +787,7 @@ static void launchOne(){
     PROCESS_INFORMATION pi{};
     // A private child environment avoids persistent registry or global environment changes.
     if(!spawnClient(launchSpec,true,pi)){
-        DWORD e=GetLastError();stopStartup();status(L"启动失败。"+winError(e)+(e==ERROR_ELEVATION_REQUIRED?L"请点击“管理员启动”，或手动打开客户端。":e==ERROR_BAD_EXE_FORMAT?L"客户端文件无效或不兼容，请通过官方启动器修复安装。":(e==ERROR_FILE_NOT_FOUND||e==ERROR_PATH_NOT_FOUND)?L"客户端文件已移动，请点“查找”重新定位。":L""));return;
+        DWORD e=GetLastError();stopStartup();status(L"启动失败。"+winError(e)+(e==ERROR_ELEVATION_REQUIRED?L"请点击右下角的权限盾牌，或手动打开客户端。":e==ERROR_BAD_EXE_FORMAT?L"客户端文件无效或不兼容，请通过官方启动器修复安装。":(e==ERROR_FILE_NOT_FOUND||e==ERROR_PATH_NOT_FOUND)?L"客户端文件已移动，请点“查找”重新定位。":L""));return;
     }
     FILETIME born{},exit{},kernel{},user{};uint64_t birth=0;if(GetProcessTimes(pi.hProcess,&born,&exit,&kernel,&user))memcpy(&birth,&born,8);
     startupWindows.push_back({pi.dwProcessId,birth});CloseHandle(pi.hThread);CloseHandle(pi.hProcess);launchRemaining--;status(S(fillingStartup?L"周三更新后补齐 · ":L"")+L"已启动 "+std::to_wstring(launchTotal-launchRemaining)+L" / "+std::to_wstring(launchTotal)+L"，等待窗口就绪…");
@@ -1210,7 +1216,7 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     case WM_COMMAND:if(HIWORD(wp)==EN_CHANGE&&(LOWORD(wp)==Width||LOWORD(wp)==Height)){sizeChanged(LOWORD(wp));return 0;}if(HIWORD(wp)==BN_CLICKED)switch(LOWORD(wp)){
         case IDCANCEL:if(launchRemaining||!startupWindows.empty()){stopStartup();refresh();status(L"已取消剩余启动及等待，已启动的客户端继续运行。");}return 0;
         case Browse:browse();break;case Refresh:refresh();persist();status(L"游戏窗口已刷新。");break;
-        case Admin:restartAdmin();break;case BossSave:saveBossKey();break;case BossDisable:saveBossKey(true);break;
+        case Admin:if(confirmAdminRestart())restartAdmin();break;case BossSave:saveBossKey();break;case BossDisable:saveBossKey(true);break;
         case AutoFind:discoveryMenu();break;
         case Details:detailsOpen=!detailsOpen;set(Details,detailsOpen?L"⌄  收起窗口 / 设置":L"›  窗口选择 / 高级设置");panelSize();refresh();break;
         case Background:if(trayReady||addTray())ShowWindow(w,SW_MINIMIZE);else status(L"托盘暂时不可用，可用任务栏最小化。");break;

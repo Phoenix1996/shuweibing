@@ -268,8 +268,8 @@ static INT_PTR CALLBACK slintBossDialog(HWND dialog,UINT message,WPARAM wp,LPARA
     return FALSE;
 }
 static void slintAdmin(){
+    if(!confirmAdminRestart())return;
     if(slintBundle::available(instance)){restartAdmin();return;}
-    if(elevated){status(L"当前已以系统管理员身份运行。");return;}
     Settings next;if(!collect(next))return;
     if(!saveSettings(configPath,next)){status(L"无法保存设置，请稍后重试。");return;}
     cfg=next;

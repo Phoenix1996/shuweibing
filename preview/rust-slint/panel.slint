@@ -36,7 +36,8 @@ component FieldLabel inherits Text {
 
 // Only animate the visible message. Repeated host updates leave it unchanged.
 component StatusText inherits FieldLabel {
-    text: Palette.hint != "" ? Palette.hint : message;
+    in property <string> hint: Palette.hint;
+    text: hint != "" ? hint : message;
     in property <string> message;
     font-family: "Microsoft YaHei UI";
     wrap: word-wrap;
@@ -255,6 +256,40 @@ component ClientRow inherits HorizontalLayout {
 
 export struct Client { badge: image, key: string, title: string, state: string, size: string, volume: string, selected: bool }
 
+component PermissionBadge inherits Rectangle {
+    in property <bool> elevated;
+    callback request();
+    width: 104px; height: 30px; border-radius: 7px;
+    private property <color> shield: elevated ? (Palette.dark ? #80d9ad : #15764c) : (Palette.dark ? #ffc768 : #ad6200);
+    private property <string> tip: elevated ? "当前以管理员身份运行" : "当前以普通权限运行，点击盾牌可申请管理员权限";
+    out property <bool> hovering: hit.has-hover;
+    out property <string> hint: hit.has-hover || keys.has-focus ? tip : "";
+    background: !elevated && hit.has-hover ? (Palette.dark ? #463723 : #fff1d6) : transparent;
+    border-width: 1px;
+    border-color: keys.has-focus && !elevated ? shield : transparent;
+    accessible-role: button;
+    accessible-label: tip;
+    accessible-enabled: !elevated;
+    accessible-action-default => { if !root.elevated { root.request(); } }
+    HorizontalLayout {
+        alignment: center; spacing: 5px;
+        Glyph { text: "\u{ea18}"; font-size: 16px; color: root.shield; }
+        FieldLabel { text: root.elevated ? "管理员权限" : "普通权限"; font-size: 12px; color: Palette.ink; }
+    }
+    hit := TouchArea {
+        mouse-cursor: root.elevated ? default : pointer;
+        clicked => { if !root.elevated { root.request(); } }
+    }
+    keys := FocusScope {
+        enabled: !root.elevated;
+        width: 0px;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " { root.request(); return accept; }
+            return reject;
+        }
+    }
+}
+
 component WindowControls inherits HorizontalLayout {
     callback action(string);
     spacing: 2px;
@@ -282,7 +317,7 @@ component Guide inherits HorizontalLayout {
     private property <[{ detail: string, title: string }]> items: topic == 0 ? [
         { title: "找到游戏", detail: "点「查找」读取安装路径，或点「选择」指定 Launch.exe。绿点亮起表示路径可用。" },
         { title: "追加还是补齐？", detail: "默认按数量追加。已有 1 个窗口，想开到 3 个，就填 3 并勾选「补齐数量」。" },
-        { title: "启动后", detail: "窗口稳定后会自动排列。按 Esc 取消后续启动和等待，已经启动的游戏会保留。" }
+        { title: "启动后", detail: "窗口稳定后会自动排列。按 Esc 取消等待。若游戏以管理员运行，可点右下角盾牌申请提权。" }
     ] : topic == 1 ? [
         { title: "周三更新", detail: "周三 9 点后首次多开会提醒更新。选择保留一个客户端，等游戏完成更新再继续。" },
         { title: "更新后只补齐一次", detail: "再次点「启动 / 多开」，已有窗口会计入总数。目标为 2、已有 1 个时只再开 1 个。" },
@@ -297,7 +332,7 @@ component Guide inherits HorizontalLayout {
         { title: "安全关闭", detail: "「批量关闭」可只关选中窗口、保留首个或关闭全部。先保存进度，再核对名单并确认。" }
     ] : [
         { title: "老板键", detail: "默认 Ctrl + Alt + H 隐藏选中窗口和面板，再按恢复。可在「快捷键」里更改或停用。" },
-        { title: "后台与退出", detail: "点「后台」或最小化收进托盘，双击托盘图标恢复。点右上角关闭按钮退出鼠卫兵。" },
+        { title: "后台与退出", detail: "点最小化收进托盘，双击托盘图标恢复。点右上角关闭按钮退出鼠卫兵。" },
         { title: "迷你面板", detail: "在「常规设置」切换迷你面板。拖动底部文字移动，在「悬浮设置」调整透明度和靠边收起。" }
     ];
     spacing: 14px;
@@ -563,22 +598,13 @@ export component PreviewPanel inherits Window {
                 accessible-role: text;
                 accessible-label: "鼠卫兵";
             }
-            VerticalLayout {
-                alignment: center;
-                Action { width: 86px; quiet: true; label: root.profile; hint: root.profile; icon: "\u{e70d}"; clicked => { root.command("profiles"); root.page = 1; } }
-            }
             Rectangle { horizontal-stretch: 1; }
             VerticalLayout {
                 alignment: center;
                 HorizontalLayout {
                     spacing: 5px;
-                    Action {
-                        width: 106px; subtle: true;
-                        icon: "\u{ea18}";
-                        label: root.administrator ? "已是管理员" : "管理员启动";
-                        clicked => { root.command("admin"); }
-                    }
-                    Action { width: 66px; subtle: true; label: "后台"; icon: "\u{e7f4}"; clicked => { root.command("background"); } }
+                    Action { width: 104px; quiet: true; label: root.profile; hint: root.profile; icon: "\u{e70d}"; clicked => { root.command("profiles"); root.page = 1; } }
+                    Action { width: 84px; subtle: true; label: "工具"; icon: "\u{e713}"; clicked => { root.command("tools"); root.page = 2; } }
                     VerticalLayout { alignment: center; Rectangle { height: 18px; width: 1px; background: Palette.border; } }
                     WindowControls { action(cmd) => { root.command(cmd); } }
                 }
@@ -764,22 +790,19 @@ export component PreviewPanel inherits Window {
                 }
             }
         }
-        Rectangle {
+        feedback-bar := Rectangle {
             height: 42px;
             border-radius: 8px;
+            private property <int> visible-tone: permission.hint != "" ? 0 : root.tone;
             background: tone-color;
             animate tone-color { duration: Palette.motion ? 150ms : 0ms; easing: ease-out; }
-            private property <color> tone-color: root.tone == 2 ? (Palette.dark ? #47292f : #fcebec) : root.tone == 1 ? (Palette.dark ? #453920 : #fff3db) : root.tone == 3 ? Palette.tint : Palette.surface;
+            private property <color> tone-color: feedback-bar.visible-tone == 2 ? (Palette.dark ? #47292f : #fcebec) : feedback-bar.visible-tone == 1 ? (Palette.dark ? #453920 : #fff3db) : feedback-bar.visible-tone == 3 ? Palette.tint : Palette.surface;
             HorizontalLayout {
                 padding-left: 12px;
                 padding-right: 12px;
                 spacing: 10px;
-                Glyph { width: 18px; color: root.feedback; text: root.tone == 2 ? "\u{ea39}" : root.tone == 1 ? "\u{e7ba}" : root.tone == 3 ? "\u{e73e}" : "\u{e946}"; }
-                StatusText { message: root.status; font-size: 12px; color: root.tone == 0 ? Palette.muted : root.feedback; horizontal-stretch: 1; }
-                if root.launch-label == "" : VerticalLayout {
-                    alignment: center;
-                    Action { width: 84px; height: 30px; label: "工具"; subtle: true; icon: "\u{e713}"; clicked => { root.command("tools"); root.page = 2; } }
-                }
+                Glyph { width: 18px; color: permission.hint != "" ? Palette.muted : root.feedback; text: feedback-bar.visible-tone == 2 ? "\u{ea39}" : feedback-bar.visible-tone == 1 ? "\u{e7ba}" : feedback-bar.visible-tone == 3 ? "\u{e73e}" : "\u{e946}"; }
+                StatusText { hint: permission.hovering || Palette.hint == "" ? permission.hint : Palette.hint; message: root.status; font-size: 12px; color: feedback-bar.visible-tone == 0 ? Palette.muted : root.feedback; horizontal-stretch: 1; }
                 if root.launch-label != "" : VerticalLayout {
                     alignment: center;
                     Action {
@@ -787,10 +810,12 @@ export component PreviewPanel inherits Window {
                         clicked => { root.command("cancel"); }
                     }
                 }
-                HorizontalLayout {
-                    spacing: 4px;
-                    Glyph { width: 18px; text: "\u{ea18}"; color: Palette.muted; }
-                    FieldLabel { text: root.administrator ? "管理员权限" : "普通权限"; font-size: 12px; color: Palette.muted; }
+                VerticalLayout {
+                    alignment: center;
+                    permission := PermissionBadge {
+                        elevated: root.administrator;
+                        request => { root.command("admin"); }
+                    }
                 }
             }
         }
