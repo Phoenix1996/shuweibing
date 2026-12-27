@@ -4373,7 +4373,7 @@ dependencies = [
 
 [[package]]
 name = "swb-slint-rust"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "raw-window-handle",
  "slint",
